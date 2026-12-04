@@ -1,16 +1,28 @@
-// Writes the item catalog (lib/catalog.mjs) to a gzipped JSON file for
-// build-site.mjs. The file is a build input only: it is not committed or
-// published as is.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+// Writes the item catalog (lib/catalog.mjs), the recipes of every profession
+// (lib/crafting.mjs) and tooltip lines (lib/tooltip.mjs) to a gzipped JSON
+// file for build-site.mjs. The file is a build input only: it is not
+// committed or published as is.
+//
+// Tooltips are fetched for items listed in any region within the window
+// (--data), the items recipes refer to, and every recipe item, which is
+// needed to tell which recipes a trainer teaches.
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { createClient, getToken, loadCredentials } from './lib/bnet.mjs';
-import { fetchCatalog } from './lib/catalog.mjs';
+import { fetchCatalog, fetchPreviews } from './lib/catalog.mjs';
+import { fetchRecipes, linkRecipeItems, recipeItemIds } from './lib/crafting.mjs';
+import { windowDays } from './lib/retention.mjs';
+import { tooltipLines } from './lib/tooltip.mjs';
+import { listedItemIds } from './lib/window.mjs';
+
+const RECIPE_CLASS = 9;
 
 const { values: args } = parseArgs({
   options: {
     region: { type: 'string', default: 'eu' },
+    data: { type: 'string', default: 'data' },
     out: { type: 'string', default: 'out/catalog.json.gz' },
   },
 });
@@ -20,7 +32,33 @@ const catalog = await fetchCatalog(api);
 const count = Object.keys(catalog.items).length;
 const withIcon = Object.values(catalog.items).filter((i) => i.icon != null).length;
 if (count === 0) throw new Error('Item search returned no items');
+console.log(`Catalog: ${count} items, ${withIcon} with icons, ${Object.keys(catalog.classes).length} classes`);
+
+const crafting = await fetchRecipes(api);
+console.log(`Recipes: ${crafting.recipes.length} in ${crafting.professions.length} professions`);
+
+const ids = new Set(recipeItemIds(crafting.recipes));
+const dailyRoot = join(args.data, 'daily');
+const dates = windowDays();
+for (const region of existsSync(dailyRoot) ? readdirSync(dailyRoot) : []) {
+  for (const id of listedItemIds(join(dailyRoot, region), dates)) ids.add(id);
+}
+for (const [id, item] of Object.entries(catalog.items)) {
+  if (item.classId === RECIPE_CLASS) ids.add(Number(id));
+}
+const started = Date.now();
+const previews = await fetchPreviews(api, ids, {
+  onProgress: (n) => console.log(`  ${n} of ${ids.size} after ${Math.round((Date.now() - started) / 1000)} s`),
+});
+console.log(`Tooltips: ${previews.size} of ${ids.size} items in ${Math.round((Date.now() - started) / 1000)} s`);
+
+linkRecipeItems(crafting.recipes, previews);
+const taught = crafting.recipes.filter((r) => r.taughtBy.length > 0).length;
+console.log(`Recipe items: ${taught} recipes are taught by an item, ${crafting.recipes.length - taught} by a trainer or quest`);
+
+const tooltips = {};
+for (const [id, preview] of previews) tooltips[id] = tooltipLines(preview);
 
 mkdirSync(dirname(args.out), { recursive: true });
-writeFileSync(args.out, gzipSync(JSON.stringify({ region: args.region, ...catalog })));
-console.log(`Wrote ${args.out}: ${count} items, ${withIcon} with icons, ${Object.keys(catalog.classes).length} classes`);
+writeFileSync(args.out, gzipSync(JSON.stringify({ region: args.region, ...catalog, tooltips, crafting })));
+console.log(`Wrote ${args.out}`);

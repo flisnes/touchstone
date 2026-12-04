@@ -25,6 +25,8 @@
   --q-legendary: #c25e00;
   --q-artifact: #8f7a3a;
   --q-heirloom: #00809f;
+  --good: #1a7f37;
+  --bad: #c4314b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -55,6 +57,8 @@
     --q-legendary: #ff8c1a;
     --q-artifact: #e6cc80;
     --q-heirloom: #2fd0ff;
+    --good: #4cc36a;
+    --bad: #f0697f;
   }
 }
 
@@ -275,3 +279,102 @@ details .table-wrap { margin-top: 6px; }
 
 .foot { color: var(--text-2); font-size: 13px; padding-top: 24px; padding-bottom: 32px; }
 .foot p { margin: 4px 0; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* In-game tooltip. Game colours in both themes, as in the client. */
+.wow-tip {
+  background: rgba(8, 10, 28, 0.96);
+  border: 1px solid #5c6080;
+  border-radius: 5px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.detail .wow-tip { margin-bottom: 12px; }
+.wow-tip.floating {
+  position: fixed;
+  z-index: 10;
+  max-width: min(330px, calc(100vw - 16px));
+  pointer-events: none;
+}
+.wow-tip .tt-name { font-size: 15px; font-weight: 600; }
+.wow-tip .tt-two { display: flex; justify-content: space-between; gap: 24px; }
+.wow-tip .tt-gap { height: 8px; }
+.wow-tip .tt-g { color: #1eff00; }
+.wow-tip .tt-y { color: #ffd100; }
+.wow-tip .tt-d { color: #9d9d9d; }
+.wow-tip .q-POOR { color: #9d9d9d; }
+.wow-tip .q-COMMON { color: #ffffff; }
+.wow-tip .q-UNCOMMON { color: #1eff00; }
+.wow-tip .q-RARE { color: #0070dd; }
+.wow-tip .q-EPIC { color: #a335ee; }
+.wow-tip .q-LEGENDARY { color: #ff8000; }
+.wow-tip .q-ARTIFACT { color: #e6cc80; }
+.wow-tip .q-HEIRLOOM { color: #00ccff; }
+.wow-tip .money .g { color: #ffd100; }
+.wow-tip .money .s { color: #c7c7cf; }
+.wow-tip .money .c { color: #e08a52; }
+
+/* Recipes */
+.crafting h3 { margin-top: 20px; }
+.recipe {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+.recipe-head { display: flex; align-items: center; gap: 10px; }
+.recipe-head img { flex: none; border-radius: 4px; background: var(--grid); }
+.recipe-name { font-weight: 650; line-height: 1.25; }
+.recipe-kind { font-size: 12px; color: var(--text-2); }
+.recipe-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+.recipe-facts dt { color: var(--text-2); }
+.recipe-facts dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ref-list { display: flex; flex-direction: column; gap: 4px; }
+.makes { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.item-link.current { cursor: default; }
+.recipe .item-link img, .used-in .item-link img { border-radius: 3px; }
+
+.mats { margin-top: 8px; font-size: 14px; }
+.mats th, .mats td { padding: 4px 6px; text-align: left; vertical-align: middle; }
+.mats th { font-size: 12px; font-weight: 500; color: var(--text-2); border-bottom: 1px solid var(--grid); }
+.mats th:first-child, .mats td:first-child { padding-left: 0; }
+.mats th:last-child, .mats td:last-child { padding-right: 0; }
+.mats .qty { width: 1%; white-space: nowrap; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.mats .mat { width: 100%; }
+.mats td.num { white-space: nowrap; }
+.mats tbody tr { border-bottom: 1px solid var(--grid); }
+.mats tfoot td { color: var(--text-2); }
+.mats tfoot tr:first-child td { color: var(--text); font-weight: 600; padding-top: 6px; }
+.mats tfoot .verdict td { font-weight: 600; color: var(--text); }
+.mats tfoot .verdict.cheaper td { color: var(--good); }
+.mats tfoot .verdict.dearer td { color: var(--bad); }
+
+.used-in { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.used-in li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--grid);
+}
+.used-in li .muted { flex: none; font-size: 13px; }
+.used-in.collapsed li:nth-child(n + 9) { display: none; }

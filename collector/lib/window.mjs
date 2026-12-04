@@ -67,3 +67,17 @@ export function loadWindow(dir, dates) {
   });
   return { houses, daysFound };
 }
+
+// Ids of every item listed in any house on any of the dates.
+export function listedItemIds(dir, dates) {
+  const ids = new Set();
+  for (const date of dates) {
+    const file = join(dir, `${date}.json.gz`);
+    if (!existsSync(file)) continue;
+    const day = JSON.parse(gunzipSync(readFileSync(file)));
+    for (const house of Object.values(day.houses)) {
+      for (const id of Object.keys(house.items)) ids.add(Number(id));
+    }
+  }
+  return ids;
+}

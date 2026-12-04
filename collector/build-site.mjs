@@ -2,9 +2,17 @@
 // region with daily aggregates in the retention window (lib/window.mjs).
 //
 // <out>/data/regions.json            regions, icon URL base, retention days, bucket
-//                                    count, repository (owner/name) for links
+//                                    count, repository (owner/name) for links,
+//                                    whether tooltips and crafting.json exist
+// <out>/data/tooltips/<n>.json       { itemId: lines } for item ids with id % BUCKETS == n,
+//                                    lines as in lib/tooltip.mjs
+// <out>/data/crafting.json           { professions: [[id, name, icon]],
+//                                      recipes: [[id, name, professionId, craftedId, minQty, maxQty,
+//                                                 [reagentId, qty, ...], [recipeItemId, ...], skill,
+//                                                 description]] }
 // <out>/data/<region>/meta.json      window days, houses, item classes
-// <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per listed item
+// <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per item
+//                                    listed in the region or referred to by a recipe
 // <out>/data/<region>/houses/<key>.json
 //                                    [id, latestMedian, latestLow, latestQty, latestDay, windowMedian, days]
 //                                    per item listed in that house; latestDay indexes meta.days
@@ -13,7 +21,7 @@
 //                                    for item ids with id % BUCKETS == n
 //
 // The item catalog (fetch-catalog.mjs) is optional: without it, items are
-// shown by id. The site is always written, with no regions when there is no
+// shown by id, with no tooltips or recipes. The site is always written, with no regions when there is no
 // data, so a deploy also removes data that left the window.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +29,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
 import { median } from './lib/stats.mjs';
+import { recipeItemIds } from './lib/crafting.mjs';
 import { SERIES, loadWindow } from './lib/window.mjs';
 
 const { values: args } = parseArgs({
@@ -44,6 +53,25 @@ rmSync(args.out, { recursive: true, force: true });
 cpSync(args.site, args.out, { recursive: true });
 mkdirSync(join(args.out, 'data'), { recursive: true });
 cpSync(new URL('./lib/window-stats.mjs', import.meta.url), join(args.out, 'window-stats.mjs'));
+
+const crafting = catalog?.crafting ?? null;
+const recipeIds = crafting ? recipeItemIds(crafting.recipes) : new Set();
+const tooltips = catalog?.tooltips ?? null;
+if (tooltips) {
+  mkdirSync(join(args.out, 'data', 'tooltips'), { recursive: true });
+  const buckets = Array.from({ length: BUCKETS }, () => ({}));
+  for (const [id, lines] of Object.entries(tooltips)) buckets[Number(id) % BUCKETS][id] = lines;
+  buckets.forEach((bucket, n) => writeJson(join(args.out, 'data', 'tooltips', `${n}.json`), bucket));
+}
+if (crafting) {
+  writeJson(join(args.out, 'data', 'crafting.json'), {
+    professions: crafting.professions.map((p) => [p.id, p.name, p.icon]),
+    recipes: crafting.recipes.map((r) => [
+      r.id, r.name, r.profession, r.crafted, r.quantity[0], r.quantity[1],
+      r.reagents.flat(), r.taughtBy, r.skill, r.description,
+    ]),
+  });
+}
 
 const dates = windowDays();
 const dailyRoot = join(args.data, 'daily');
@@ -75,7 +103,8 @@ for (const region of available.sort((a, b) => rank(a) - rank(b))) {
   }
   buckets.forEach((bucket, n) => writeJson(join(dir, 'series', `${n}.json`), bucket));
 
-  const items = [...listed].sort((a, b) => a - b).map((id) => itemRow(id, LOCAL_NAME[region]));
+  const known = new Set([...listed, ...recipeIds]);
+  const items = [...known].sort((a, b) => a - b).map((id) => itemRow(id, LOCAL_NAME[region]));
   writeJson(join(dir, 'items.json'), items);
   writeJson(join(dir, 'meta.json'), {
     region,
@@ -83,8 +112,8 @@ for (const region of available.sort((a, b) => rank(a) - rank(b))) {
     houses: houseList.sort(compareHouses),
     classes: catalog?.classes ?? {},
   });
-  const named = items.filter((row) => row[1] != null).length;
-  summary.push(`${region}: ${daysFound} days, ${houseList.length} houses, ${items.length} items (${named} named)`);
+  const named = items.filter((row) => listed.has(row[0]) && row[1] != null).length;
+  summary.push(`${region}: ${daysFound} days, ${houseList.length} houses, ${listed.size} items (${named} named)`);
 }
 
 writeJson(join(args.out, 'data', 'regions.json'), {
@@ -93,6 +122,8 @@ writeJson(join(args.out, 'data', 'regions.json'), {
   buckets: BUCKETS,
   iconBase: catalog?.iconBase ?? null,
   repository: process.env.GITHUB_REPOSITORY ?? null,
+  tooltips: tooltips != null,
+  crafting: crafting != null,
   regions,
 });
 const text = `Site in ${args.out}, window ${dates[0]} to ${dates.at(-1)}. ${summary.join('; ') || 'No data.'}`;

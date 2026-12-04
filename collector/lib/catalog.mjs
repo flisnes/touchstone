@@ -1,5 +1,5 @@
 // Item names, quality, class and icons from the item and media search
-// endpoints, for the website. The catalog is fetched again on every run and
+// endpoints, and tooltip data from the item endpoint, for the website. The catalog is fetched again on every run and
 // never stored, so names fall under the same 30-day limit as prices without a
 // cache to expire.
 //
@@ -8,6 +8,7 @@
 //
 // Search returns at most 1000 results per query and ignores _page beyond
 // that, so it pages by id range: each query starts after the last id seen.
+import { mapLimit } from './bnet.mjs';
 
 // Locales kept per item: English, plus the local names for KR and TW.
 export const LOCALES = ['en_US', 'ko_KR', 'zh_TW'];
@@ -38,6 +39,23 @@ export async function fetchCatalog(api) {
     });
   }
   return buildCatalog(sources);
+}
+
+// Returns a Map of item id to preview_item (the tooltip data of the item
+// endpoint), one request per item and namespace. Ids in no namespace are left out.
+export async function fetchPreviews(api, ids, { concurrency = 16, onProgress = null } = {}) {
+  const previews = new Map();
+  await mapLimit([...ids], concurrency, async (id, i) => {
+    if (onProgress && i > 0 && i % 2000 === 0) onProgress(i);
+    for (const kind of NAMESPACES) {
+      const res = await api.get(`/data/wow/item/${id}`, kind, { allow404: true });
+      if (res?.body.preview_item) {
+        previews.set(id, res.body.preview_item);
+        return;
+      }
+    }
+  });
+  return previews;
 }
 
 // sources: [{ items, media }] in priority order, holding the `data` objects of

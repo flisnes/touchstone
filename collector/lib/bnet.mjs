@@ -47,14 +47,18 @@ export function createClient({ region, token, locale = 'en_US' }) {
 
     for (let attempt = 1; ; attempt++) {
       let res;
+      let body;
       try {
         res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+        // The connection can also drop while the body is read.
+        if (res.ok) body = await res.json();
+        else await res.body?.cancel();
       } catch (err) {
         if (attempt >= MAX_ATTEMPTS) throw new Error(`GET ${url.pathname}: ${err.message}`);
         await sleep(2000 * attempt);
         continue;
       }
-      if (res.ok) return { body: await res.json(), headers: res.headers };
+      if (res.ok) return { body, headers: res.headers };
       if (res.status === 404 && allow404) return null;
       const retryable = res.status === 429 || res.status >= 500;
       if (!retryable || attempt >= MAX_ATTEMPTS) {
@@ -69,4 +73,19 @@ export function createClient({ region, token, locale = 'en_US' }) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Calls fn for every value with at most `limit` calls in flight. Results keep
+// the order of values.
+export async function mapLimit(values, limit, fn) {
+  const results = new Array(values.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < values.length) {
+      const i = next++;
+      results[i] = await fn(values[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, worker));
+  return results;
 }

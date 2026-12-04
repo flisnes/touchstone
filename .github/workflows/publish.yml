@@ -120,13 +120,15 @@ jobs:
       # replaces the whole site, which is what drops days that left the window.
       # Item names and icons are fetched on every run and not stored. Without
       # them the site shows item ids, so a failed fetch does not stop the deploy.
-      - name: Fetch item names and icons
+      # Tooltips are fetched for the items listed in the data worktree and the
+      # items recipes refer to: about 12,500 requests and 6 minutes.
+      - name: Fetch item names, icons, tooltips and recipes
         if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
-        run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --out out/catalog.json.gz
+        run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
 
       - name: Build website
         if: ${{ !cancelled() }}

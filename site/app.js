@@ -25,6 +25,10 @@ const state = {
   shown: PAGE,
   sort: { key: 'qty', dir: -1 },
   item: null,
+  // Summary rows of the current house by item id, for material prices.
+  prices: new Map(),
+  // Recipe index (loadCrafting), or null without crafting.json.
+  crafting: null,
 };
 let routeToken = 0;
 let chartObserver = null;
@@ -71,6 +75,48 @@ function itemSeries(region, itemId) {
   return getJson(`data/${region}/series/${itemId % state.config.buckets}.json`).then((bucket) => bucket[itemId] ?? {});
 }
 
+// Tooltip lines (collector/lib/tooltip.mjs), or null.
+function itemTooltip(itemId) {
+  if (!state.config.tooltips) return Promise.resolve(null);
+  return getJson(`data/tooltips/${itemId % state.config.buckets}.json`)
+    .then((bucket) => bucket[itemId] ?? null, () => null);
+}
+
+// A recipe is the act of crafting, as listed in the profession window. It
+// creates an item (none for enchantments) and is taught by recipe items
+// (patterns, plans, formulas) or, with none, by a trainer.
+async function loadCrafting() {
+  if (!state.config.crafting) return null;
+  const { professions, recipes } = await getJson('data/crafting.json');
+  const index = {
+    professions: new Map(professions.map(([id, name, iconId]) => [id, { id, name, icon: iconId }])),
+    craftedBy: new Map(),
+    teaches: new Map(),
+    usedIn: new Map(),
+    // Item id to the professions that craft it or that its recipe item is for.
+    professionsOf: new Map(),
+  };
+  const add = (map, key, value) => {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(value);
+  };
+  for (const [id, name, professionId, crafted, min, max, flat, taughtBy, skill, description] of recipes) {
+    const reagents = [];
+    for (let i = 0; i < flat.length; i += 2) reagents.push({ id: flat[i], qty: flat[i + 1] });
+    const profession = index.professions.get(professionId);
+    const recipe = { id, name, profession, crafted, min, max, reagents, taughtBy, skill, description };
+    if (crafted != null) add(index.craftedBy, crafted, recipe);
+    for (const r of reagents) add(index.usedIn, r.id, recipe);
+    for (const t of taughtBy) add(index.teaches, t, recipe);
+    for (const itemId of [crafted, ...taughtBy]) {
+      if (itemId == null) continue;
+      if (!index.professionsOf.has(itemId)) index.professionsOf.set(itemId, new Set());
+      index.professionsOf.get(itemId).add(professionId);
+    }
+  }
+  return index;
+}
+
 // ---------- routing ----------
 
 function parseHash() {
@@ -113,6 +159,7 @@ async function route() {
       if (token !== routeToken) return;
       state.house = house;
       state.rows = rows.map(toRow);
+      state.prices = new Map(state.rows.map((r) => [r.id, r]));
       state.shown = PAGE;
       applyFilters();
     }
@@ -199,6 +246,17 @@ function fillFilters() {
   cls.value = classes.has(Number(keepClass)) ? keepClass : '';
 }
 
+function fillProfessions() {
+  const crafting = state.crafting;
+  if (!crafting) return;
+  const used = new Set();
+  for (const set of crafting.professionsOf.values()) for (const id of set) used.add(id);
+  const select = $('profession');
+  const professions = [...crafting.professions.values()].filter((p) => used.has(p.id));
+  for (const p of professions.sort((a, b) => a.name.localeCompare(b.name))) select.append(new Option(p.name, String(p.id)));
+  select.hidden = false;
+}
+
 function wireControls() {
   $('region').addEventListener('change', (e) => go({ region: e.target.value, item: null }));
   $('house').addEventListener('change', (e) => go({ house: e.target.value }));
@@ -210,7 +268,7 @@ function wireControls() {
       applyFilters();
     }, 120);
   });
-  for (const id of ['quality', 'class']) {
+  for (const id of ['quality', 'class', 'profession']) {
     $(id).addEventListener('change', () => {
       state.shown = PAGE;
       applyFilters();
@@ -261,10 +319,12 @@ function applyFilters() {
   const terms = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const quality = $('quality').value;
   const cls = $('class').value;
+  const profession = Number($('profession').value) || null;
   const id = terms.length === 1 && /^\d+$/.test(terms[0]) ? Number(terms[0]) : null;
   state.filtered = state.rows.filter((r) => {
     if (quality && r.item.quality !== quality) return false;
     if (cls && String(r.item.classId) !== cls) return false;
+    if (profession && !state.crafting.professionsOf.get(r.id)?.has(profession)) return false;
     if (id != null) return r.id === id || r.search.includes(terms[0]);
     return terms.every((t) => r.search.includes(t));
   });
@@ -319,19 +379,136 @@ function markCurrentRow() {
   }
 }
 
-function itemLink(item, href) {
-  const a = el('a', { class: 'item-link', href });
-  a.append(icon(item, 24));
+// Links carry data-item, which shows the item's tooltip on hover.
+function itemLink(item, href, size = 24) {
+  const a = el('a', { class: 'item-link', href, 'data-item': item.id });
+  a.append(icon(item, size));
   const name = el('span', { class: `item-name q-${item.quality ?? 'COMMON'}` }, item.name ?? `Item ${item.id}`);
   if (item.local) name.append(el('span', { class: 'local' }, item.local));
   a.append(name);
   return a;
 }
 
+function itemInfo(id) {
+  return state.items.get(id) ?? { id, name: null, local: null, quality: null, classId: null, subclass: null, icon: null };
+}
+
+// Link to an item in the current region and house.
+function itemRef(id, size = 20) {
+  return itemLink(itemInfo(id), hashFor(state.region, state.house, id), size);
+}
+
 function icon(item, size) {
   const img = el('img', { width: size, height: size, alt: '', loading: 'lazy' });
   if (item.icon != null && state.config.iconBase) img.src = `${state.config.iconBase}${item.icon}.jpg`;
   return img;
+}
+
+// ---------- tooltips ----------
+
+// Renders lines from collector/lib/tooltip.mjs in the game's tooltip style.
+function tooltipBox(lines, { floating = false } = {}) {
+  const box = el('div', { class: floating ? 'wow-tip floating' : 'wow-tip' });
+  for (const [text, style = '', right] of lines) {
+    if (text === undefined) {
+      box.append(el('div', { class: 'tt-gap' }));
+      continue;
+    }
+    if (style === '$') {
+      box.append(el('div', {}, 'Sell Price: ', money(text)));
+      continue;
+    }
+    const line = el('div');
+    if (style.startsWith('q:')) line.className = `tt-name q-${style.slice(2)}`;
+    else if (style.startsWith('#')) line.style.color = style;
+    else if (style) line.className = `tt-${style}`;
+    if (right) {
+      line.classList.add('tt-two');
+      line.append(el('span', {}, text), el('span', {}, right));
+    } else {
+      line.textContent = text;
+    }
+    box.append(line);
+  }
+  return box;
+}
+
+// Without tooltip data the name is shown alone.
+function fallbackLines(id) {
+  const item = itemInfo(id);
+  return [[item.name ?? `Item ${id}`, `q:${item.quality ?? 'COMMON'}`]];
+}
+
+// One floating tooltip follows the mouse over any [data-item] element. Touch
+// input opens the item instead, whose panel shows the same lines.
+const hover = { target: null, box: null, x: 0, y: 0 };
+
+function wireTooltips() {
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const target = e.target.closest('[data-item]');
+    if (!target || target === hover.target) return;
+    showTooltip(target, e);
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!hover.target) return;
+    if (e.relatedTarget && hover.target.contains(e.relatedTarget)) return;
+    hideTooltip();
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!hover.target) return;
+    // The element was replaced (filtering, navigation) without a pointerout.
+    if (!hover.target.isConnected) {
+      hideTooltip();
+      return;
+    }
+    hover.x = e.clientX;
+    hover.y = e.clientY;
+    placeTooltip();
+  });
+  document.addEventListener('click', hideTooltip, true);
+  window.addEventListener('blur', hideTooltip);
+}
+
+function showTooltip(target, e) {
+  const id = Number(target.dataset.item);
+  hover.target = target;
+  hover.x = e.clientX;
+  hover.y = e.clientY;
+  setTooltip(fallbackLines(id));
+  itemTooltip(id).then((lines) => {
+    if (hover.target === target && lines) setTooltip(lines);
+  });
+}
+
+function setTooltip(lines) {
+  const box = tooltipBox(lines, { floating: true });
+  if (hover.box) hover.box.replaceWith(box);
+  else document.body.append(box);
+  hover.box = box;
+  placeTooltip();
+}
+
+// Below and right of the pointer, flipped to stay inside the viewport.
+function placeTooltip() {
+  const box = hover.box;
+  if (!box) return;
+  const gap = 16;
+  const { innerWidth: vw, innerHeight: vh } = window;
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
+  let left = hover.x + gap;
+  let top = hover.y + gap;
+  if (left + w > vw - 8) left = Math.max(8, hover.x - gap - w);
+  if (top + h > vh - 8) top = Math.max(8, hover.y - gap - h);
+  box.style.left = `${left}px`;
+  box.style.top = `${top}px`;
+}
+
+function hideTooltip() {
+  hover.target = null;
+  hover.box?.remove();
+  hover.box = null;
 }
 
 // ---------- detail ----------
@@ -341,16 +518,17 @@ async function renderDetail(token) {
   chartObserver?.disconnect();
   if (state.item == null) {
     panel.className = 'detail empty';
-    panel.replaceChildren(el('p', {}, 'Select an item to see its daily prices, how the latest price compares with the last 29 days, and its prices in the other auction houses.'));
+    panel.replaceChildren(el('p', {}, 'Select an item to see its tooltip, its daily prices, how the latest price compares with the last 29 days, how it is crafted and what it costs to craft, and its prices in the other auction houses.'));
+    delete panel.dataset.item;
     return;
   }
   const region = state.region;
   const house = state.house;
   const id = state.item;
-  const all = await itemSeries(region, id);
+  const [all, lines] = await Promise.all([itemSeries(region, id), itemTooltip(id)]);
   if (token !== routeToken) return;
 
-  const item = state.items.get(id) ?? { id, name: null, local: null, quality: null, icon: null };
+  const item = itemInfo(id);
   const houseInfo = state.meta.houses.find((h) => h.key === house);
   const series = (all[house] ?? [[], [], [], []]).map((s) => state.meta.days.map((_, i) => (state.visible[i] ? s[i] ?? null : null)));
 
@@ -368,6 +546,10 @@ async function renderDetail(token) {
   head.append(title, close);
 
   const parts = [head];
+  // The header shows the name, so the tooltip starts at its second line.
+  const body = lines?.slice(1) ?? [];
+  if (body.length > 0) parts.push(tooltipBox(body));
+
   const listed = series[MEDIAN].some((v) => v != null);
   if (!listed) {
     parts.push(el('p', {}, state.stale && all[house]
@@ -375,6 +557,9 @@ async function renderDetail(token) {
       : 'Not listed in this auction house in the last 29 days.'));
   } else {
     parts.push(statTiles(series));
+  }
+  parts.push(...craftingSections(id));
+  if (listed) {
     const chart = el('div', { class: 'chart' });
     parts.push(legend(), chart);
     parts.push(el('p', { class: 'note' }, 'Daily median: the median of the day\'s hourly scan medians, weighted by quantity. Typical lowest listing: the median of the day\'s lowest buyouts.'));
@@ -386,13 +571,184 @@ async function renderDetail(token) {
     });
   }
   parts.push(houseTable(all, id));
+  const usedIn = usedInSection(id);
+  if (usedIn) parts.push(usedIn);
   panel.replaceChildren(...parts);
-  if (window.matchMedia('(max-width: 1099px)').matches) panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  // A new item starts at the top of the panel, which scrolls on its own on
+  // wide screens; a change of house keeps the position.
+  if (panel.dataset.item !== String(id)) {
+    panel.scrollTop = 0;
+    if (window.matchMedia('(max-width: 1099px)').matches) panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  panel.dataset.item = String(id);
 }
 
 function houseLabel(house) {
   if (!house) return '';
   return house.id == null ? `${faction(house.name)}, all houses` : `${faction(house.name)} #${house.id}`;
+}
+
+// ---------- crafting ----------
+
+const USED_IN_SHOWN = 8;
+
+// Latest daily median in the current house, or null.
+function priceOf(id) {
+  return state.prices.get(id)?.latest ?? null;
+}
+
+// The open item is shown as text, not as a link to itself.
+function itemMention(id, currentId, size = 20) {
+  if (id !== currentId) return itemRef(id, size);
+  const item = itemInfo(id);
+  const span = el('span', { class: 'item-link current', 'data-item': id });
+  span.append(icon(item, size), el('span', { class: `item-name q-${item.quality ?? 'COMMON'}` }, item.name ?? `Item ${id}`));
+  return span;
+}
+
+function craftingSections(id) {
+  const crafting = state.crafting;
+  if (!crafting) return [];
+  const crafted = crafting.craftedBy.get(id) ?? [];
+  const taught = (crafting.teaches.get(id) ?? []).filter((r) => !crafted.includes(r));
+  const sections = [];
+  if (crafted.length > 0) {
+    sections.push(el('section', { class: 'crafting' },
+      el('h3', {}, crafted.length > 1 ? `Crafted by ${crafted.length} recipes` : 'Crafting'),
+      ...crafted.map((r) => recipeCard(r, id))));
+  }
+  if (taught.length > 0) {
+    sections.push(el('section', { class: 'crafting' },
+      el('h3', {}, 'Teaches'),
+      ...taught.map((r) => recipeCard(r, id))));
+  }
+  if (sections.length > 0) {
+    const house = state.meta.houses.find((h) => h.key === state.house);
+    sections.push(el('p', { class: 'note' },
+      `Material prices are the latest daily medians in ${houseLabel(house)}. Materials sold by vendors can cost less there. ` +
+      'A recipe that no recipe item teaches is learned from a trainer, or for a few recipes, from a quest.'));
+  }
+  return sections;
+}
+
+function recipeCard(recipe, currentId) {
+  const card = el('article', { class: 'recipe' });
+  const profession = recipe.profession;
+  const head = el('div', { class: 'recipe-head' });
+  if (profession?.icon != null) head.append(icon({ icon: profession.icon }, 28));
+  head.append(el('div', {},
+    el('div', { class: 'recipe-name' }, recipe.name),
+    el('div', { class: 'recipe-kind' }, `${profession?.name ?? 'Profession'} recipe`)));
+  card.append(head);
+
+  const facts = el('dl', { class: 'recipe-facts' });
+  const fact = (label, ...value) => facts.append(el('dt', {}, label), el('dd', {}, ...value));
+  const makes = recipe.min === recipe.max ? String(recipe.min) : `${recipe.min}–${recipe.max}`;
+  if (recipe.crafted != null) {
+    const dd = [itemMention(recipe.crafted, currentId)];
+    if (makes !== '1') dd.push(el('span', { class: 'makes' }, `× ${makes}`));
+    fact('Creates', ...dd);
+  } else if (recipe.description) {
+    fact('Effect', recipe.description);
+  }
+  if (recipe.taughtBy.length > 0) {
+    fact('Learned from', el('span', { class: 'ref-list' }, ...recipe.taughtBy.map((t) => itemMention(t, currentId))));
+  } else {
+    fact('Learned from', 'A trainer');
+  }
+  if (recipe.skill != null) fact('Requires', `${profession?.name ?? 'Skill'} (${recipe.skill})`);
+  card.append(facts);
+  if (recipe.reagents.length > 0) card.append(materialsTable(recipe, currentId));
+  return card;
+}
+
+function materialsTable(recipe, currentId) {
+  const table = el('table', { class: 'mats' });
+  table.append(el('thead', {}, el('tr', {},
+    el('th', { class: 'qty' }, el('span', { class: 'visually-hidden' }, 'Quantity')),
+    el('th', {}, 'Materials'),
+    el('th', { class: 'num' }, 'Each'),
+    el('th', { class: 'num' }, 'Total'))));
+  const tbody = el('tbody');
+  let total = 0;
+  let missing = 0;
+  for (const { id, qty } of recipe.reagents) {
+    const each = priceOf(id);
+    const sum = each == null ? null : each * qty;
+    if (sum == null) missing++;
+    else total += sum;
+    tbody.append(el('tr', {},
+      el('td', { class: 'qty' }, `${qty}×`),
+      el('td', { class: 'mat' }, itemMention(id, currentId)),
+      el('td', { class: 'num' }, money(each)),
+      el('td', { class: 'num' }, money(sum))));
+  }
+  table.append(tbody);
+
+  const foot = el('tfoot');
+  const row = (label, value, cls = '') => foot.append(el('tr', { class: cls },
+    el('td', { colspan: 3 }, label), el('td', { class: 'num' }, value)));
+  const priced = recipe.reagents.length - missing;
+  if (priced === 0) {
+    row('Cost to craft', money(null));
+  } else if (missing > 0) {
+    row(`Cost to craft, without ${missing} unpriced material${missing > 1 ? 's' : ''}`, el('span', {}, 'at least ', money(total)));
+  } else {
+    row('Cost to craft', money(total));
+  }
+
+  // Compared per crafted item, with the mean quantity for a range.
+  const made = (recipe.min + recipe.max) / 2;
+  if (recipe.crafted != null && missing === 0) {
+    const unit = total / made;
+    if (made !== 1) row(`Cost per item (makes ${recipe.min === recipe.max ? made : `${recipe.min}–${recipe.max}`})`, money(unit));
+    const market = priceOf(recipe.crafted);
+    if (market != null) {
+      row(recipe.crafted === currentId ? 'Auction price per item' : 'Auction price of the crafted item', money(market));
+      const diff = unit / market - 1;
+      const pct = Math.round(Math.abs(diff) * 100);
+      const text = pct === 0 ? 'Crafting costs about the same as buying'
+        : diff < 0 ? `Crafting is ${pct}% cheaper than buying` : `Crafting costs ${pct}% more than buying`;
+      foot.append(el('tr', { class: `verdict ${diff < 0 ? 'cheaper' : diff > 0 ? 'dearer' : ''}` }, el('td', { colspan: 4 }, text)));
+    }
+  }
+  table.append(foot);
+  return table;
+}
+
+function usedInSection(id) {
+  const recipes = state.crafting?.usedIn.get(id);
+  if (!recipes?.length) return null;
+  const sorted = [...recipes].sort((a, b) =>
+    (a.profession?.name ?? '').localeCompare(b.profession?.name ?? '') || a.name.localeCompare(b.name));
+  const section = el('section', { class: 'crafting' },
+    el('h3', {}, `Used in ${sorted.length} recipe${sorted.length > 1 ? 's' : ''}`));
+  const list = el('ul', { class: 'used-in' });
+  for (const recipe of sorted) {
+    const qty = recipe.reagents.find((r) => r.id === id)?.qty ?? 1;
+    // Recipes without an item link to their recipe item, if any.
+    let label;
+    if (recipe.crafted != null) {
+      label = itemRef(recipe.crafted);
+    } else {
+      const target = recipe.taughtBy[0];
+      const attrs = target == null ? { class: 'item-link' } : { class: 'item-link', href: hashFor(state.region, state.house, target), 'data-item': target };
+      label = el(target == null ? 'span' : 'a', attrs,
+        icon({ icon: recipe.profession?.icon ?? null }, 20), el('span', { class: 'item-name' }, recipe.name));
+    }
+    list.append(el('li', {}, label, el('span', { class: 'muted' }, `${recipe.profession?.name ?? ''} · ${qty}×`)));
+  }
+  section.append(list);
+  if (sorted.length > USED_IN_SHOWN) {
+    list.classList.add('collapsed');
+    const more = el('button', { class: 'more', type: 'button' }, `Show all ${sorted.length}`);
+    more.addEventListener('click', () => {
+      list.classList.remove('collapsed');
+      more.remove();
+    });
+    section.append(more);
+  }
+  return section;
 }
 
 function statTiles(series) {
@@ -775,6 +1131,7 @@ function showLayout() {
 
 async function init() {
   wireControls();
+  wireTooltips();
   setStatus('Loading…');
   try {
     state.config = await getJson('data/regions.json');
@@ -793,6 +1150,9 @@ async function init() {
     setStatus('No price data yet. Prices appear after the first complete UTC day of collection.');
     return;
   }
+  // The page works without recipes, so a failed load only hides them.
+  state.crafting = await loadCrafting().catch(() => null);
+  fillProfessions();
   const region = $('region');
   for (const r of regions) region.append(new Option(REGION_NAMES[r] ? `${REGION_NAMES[r]} (${r.toUpperCase()})` : r.toUpperCase(), r));
   region.disabled = false;
