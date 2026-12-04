@@ -23,7 +23,7 @@ The website is a static page on GitHub Pages. It sets no cookies, uses no analyt
 
 ## The addon
 
-The addon reads the bundled data file and stores only the selected auction house in its saved variables. It sends nothing over the network.
+The addon reads the bundled data file. In its saved variables, on the player's own computer, it stores its settings, the player's own auction house purchases and sales per character (time, item, quantity and amount, read from the player's auction house mail), and vendor prices seen in vendor windows. It does not store the names of the other players in those trades. It sends nothing over the network.
 
 ## Source
 

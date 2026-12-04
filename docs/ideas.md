@@ -54,25 +54,43 @@ Feasible (Auctionator does it). Unknown: which AH API the Forever client exposes
 
 ## 2. Load only the character's auction houses
 
-A Horde character on the Normal ruleset needs only that group's Horde and Blackwater houses.
+A Horde character on the Normal ruleset needs only that ruleset's Horde and Blackwater houses.
 
 - Split the data into one load-on-demand addon per house (`## LoadOnDemand: 1`). The main addon calls `C_AddOns.LoadAddOn` (or `LoadAddOn`) for the two houses it needs at login.
 - Size: about 7,000 + 4,000 items, roughly 2 MB for 29 days, instead of about 11 MB for all houses.
-- Blocker: the API does not map rulesets to house groups, and the client has no obvious realm-ruleset function. Options:
-  1. Static realm-to-group table in the addon, once the groups are known.
-  2. Auto-match on the first AH visit: compare visible commodity prices with each group's latest day, pick the closest, save it per realm.
-  3. Manual override with `/ledger house` (exists).
+- The house is known at login: the addon reads the ruleset with `C_GameRules.IsGameRuleActive` and has a table of house ids per ruleset (`RULESET_HOUSES` in `AuctionLedger.lua`; sources in the README, "Auction houses"). `/ledger house` overrides it.
+- Open: the Blackwater house is used at neutral auctioneers. Load it when the auction house opens there, or always.
 
-  Plan: option 2 with option 3 as override. Until the group is known, load only the faction-wide medians.
+## 3. Detailed hourly data for development
 
-House groups and their sizes per region are in the README ("Auction houses"). EU and US have four non-empty groups and four rulesets; KR and TW have two of each. The group-to-ruleset mapping is unconfirmed.
-
-## 3. Detailed 2-hour data for development
-
-Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 7 MB per EU or US scan, 5.7 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
+Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 7 MB per EU or US scan, one per hour since 4 Dec 2026 (every two hours before), about 11 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
 - Use: time-of-day patterns, how quickly cheap listings sell (auction ids are kept), whether the addon would gain from more than one value per day, and random-suffix prices (bonus lists are kept).
+- A development build shows one value per scan in game (`tools/dev-sync.ps1`, see "Development setup" in the README). To ship that in the release, the size has to come down first: 3 days of hourly scans for all houses are about 24 MB of `Data.lua`.
 
-## 4. Automatic distribution through CurseForge or Wago
+## 4. Sales, peak hours and saturation from the scans
+
+Goal: tell the player how much of an item sells in a day, at what time of day, and how long the listed stock lasts.
+
+Method: follow each auction id from scan to scan.
+
+- A commodity auction that stays with a lower quantity has sold the difference.
+- An auction that is gone while it was last seen as `LONG` or `VERY_LONG` (2 hours or more left) was sold or cancelled.
+- An auction that is gone after `SHORT` or `MEDIUM` may have expired or sold: not known.
+- Only a state of the live auctions (id, item, price, quantity, last `time_left`) has to be carried from one scan to the next, not the scans.
+
+Measured on the EU scans of 2026-11-30 to 2026-12-02 (37 scans, 540 scan pairs over 12 houses):
+
+- Auctions last 2, 8 or 24 hours. Auctions first seen as `MEDIUM` are seen once, as `LONG` 4 times, as `VERY_LONG` 12 or 13 times; 23%, 62% and 15% of the auctions seen. `VERY_LONG` turns `LONG` at 12 hours left, as in retail.
+- A 2-hour auction is seen once at most, so its fate is never known.
+- Of the 8-hour commodity auctions, 54% were gone with time left, and 73% of the 24-hour ones. For item auctions 33% and 54%.
+- New auctions go fast: 42% of the commodity units first seen are gone by the next scan, then 13%, 9% and 7% in the scans after. At a constant rate about 23% of what is posted would sell before any scan sees it; the rate falls with age, so the real share is higher.
+- Cancels: 15% of the commodity units gone with time left had a cheaper auction of the same item left untouched, so they were not bought (commodities sell cheapest first). That is a lower bound. Matching a gone auction to a new one of the same item and quantity does not work: 75% match, against 74% of the auctions that stayed.
+- The API data changes every hour: the 30 times two scans were an hour apart, the data differed. Hourly scans halve what is missed and see a 2-hour auction twice. The scans are hourly since 4 Dec 2026; the numbers here are from two-hourly scans.
+- Normal Horde house (114): Linen Cloth had about 60,000 units a day gone with time left against 22,800 listed, so the stock lasts about 10 hours. Over all items the rate goes from 100,000 units an hour in the scan of about 04 UTC to 283,000 in the scan of about 22 UTC. 4,480 of the 7,535 items had 10 units a day or more.
+
+To build: the tracking in the collector, per item and house the units a day, a 24-slot profile of the day and the stock; then in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"), and in the price history three lines and the units sold as a second series in the chart, on an axis of its own at the right, and nothing for items with too few sales. The stock turns over in hours here, so "hours of stock" reads better than days.
+
+## 5. Automatic distribution through CurseForge or Wago
 
 Goal: players get the daily data through the CurseForge app or WowUp, with no script or git.
 
