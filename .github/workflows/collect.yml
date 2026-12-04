@@ -1,9 +1,9 @@
 name: Collect auction scan
 
+# Started every hour by the external trigger (tools/trigger, README "External
+# trigger"). There is no schedule here: GitHub's own ran hours late and
+# skipped most slots.
 on:
-  # Odd minute: scheduled runs at :00 are the most likely to be delayed or dropped.
-  schedule:
-    - cron: '17 */2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
 
-      # Scans are up to about 7 MB each, about 2.5 GB per large region for 29
+      # Scans are up to about 7 MB each, about 5 GB per large region for 29
       # days. They are release assets because releases have no total size
       # limit, while artifacts count against a 500 MB storage quota on the
       # free plan. One release per region keeps each under the 1000-asset limit.

@@ -26,7 +26,10 @@ for (const house of houses) {
     const raw = await fetchHouseAuctions(api, house);
     scan.houses[house.id] = encodeHouse({ name: house.name, ...raw });
     auctionTotal += raw.items.length + raw.commodities.length;
-    console.log(`${house.id} ${house.name}: ${raw.items.length} item auctions, ${raw.commodities.length} commodity auctions`);
+    // The API replaces a house's data once an hour. An age near 0 or 60
+    // minutes means the run is close to that minute and can miss a version.
+    const age = Math.round((Date.now() - Date.parse(raw.lastModified)) / 60000);
+    console.log(`${house.id} ${house.name}: ${raw.items.length} item auctions, ${raw.commodities.length} commodity auctions, data ${Number.isNaN(age) ? '?' : age} min old`);
   } catch (err) {
     failures++;
     console.error(`${house.id} ${house.name}: ${err.message}`);

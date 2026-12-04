@@ -377,7 +377,7 @@ async function renderDetail(token) {
     parts.push(statTiles(series));
     const chart = el('div', { class: 'chart' });
     parts.push(legend(), chart);
-    parts.push(el('p', { class: 'note' }, 'Daily median: the median of the day\'s two-hourly scan medians, weighted by quantity. Typical lowest listing: the median of the day\'s lowest buyouts.'));
+    parts.push(el('p', { class: 'note' }, 'Daily median: the median of the day\'s hourly scan medians, weighted by quantity. Typical lowest listing: the median of the day\'s lowest buyouts.'));
     parts.push(dailyTable(series));
     requestAnimationFrame(() => {
       drawChart(chart, series);

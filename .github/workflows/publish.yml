@@ -55,7 +55,7 @@ jobs:
 
       # Per region: download the scans of days without an aggregate (all days
       # on a backfill), aggregate them, and delete the scans to free disk space
-      # (a full backfill is about 5.7 GB). Regions that are no longer listed
+      # (a full backfill is about 11 GB, at most 5 GB of it at a time). Regions that are no longer listed
       # but still have daily files are included so their old days get deleted.
       - name: Aggregate completed days and drop expired ones
         env:
