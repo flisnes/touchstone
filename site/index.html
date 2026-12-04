@@ -29,6 +29,7 @@
           <select id="quality" aria-label="Quality"><option value="">All qualities</option></select>
           <select id="class" aria-label="Item type"><option value="">All types</option></select>
           <select id="profession" aria-label="Profession" hidden><option value="">All professions</option></select>
+          <select id="signal" aria-label="Market"><option value="">All markets</option></select>
         </div>
         <p id="count" class="count"></p>
         <div class="table-wrap">
@@ -36,12 +37,12 @@
             <thead>
               <tr>
                 <th scope="col" data-sort="name"><button type="button">Item</button></th>
-                <th scope="col" class="num" data-sort="latest"><button type="button">Latest</button></th>
-                <th scope="col" class="num opt-narrow" data-sort="median"><button type="button">29-day median</button></th>
-                <th scope="col" class="num" data-sort="change"><button type="button">vs median</button></th>
-                <th scope="col" class="num opt" data-sort="low"><button type="button">Typical lowest</button></th>
-                <th scope="col" class="num opt" data-sort="qty"><button type="button">Quantity</button></th>
-                <th scope="col" class="num opt" data-sort="days"><button type="button">Days</button></th>
+                <th scope="col" class="num" data-sort="low"><button type="button" title="Typical lowest listing on the latest day: what the cheapest buyout costs">Lowest</button></th>
+                <th scope="col" class="num opt-narrow" data-sort="latest"><button type="button" title="Daily median on the latest day">Median</button></th>
+                <th scope="col" class="num opt" data-sort="change"><button type="button" title="Latest daily median against the 29-day median">vs 29 days</button></th>
+                <th scope="col" class="num" data-sort="sold"><button type="button" title="Estimated units sold per day over the last 7 days">Sold/day</button></th>
+                <th scope="col" class="num opt" data-sort="qty"><button type="button" title="Mean quantity listed on the latest day">Listed</button></th>
+                <th scope="col" class="opt-narrow" data-sort="signal"><button type="button" title="Price and sales over the last 7 days against the days before">Market</button></th>
               </tr>
             </thead>
             <tbody id="rows"></tbody>

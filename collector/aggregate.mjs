@@ -1,9 +1,14 @@
 // Combines the scans (lib/scan.mjs) of each completed UTC day into
 // <data>/daily/<region>/<YYYY-MM-DD>.json.gz with, per house and item,
-// [minUnit, medianOfMedians, meanQuantity, samples, medianOfMins].
+// [minUnit, medianOfMedians, meanQuantity, samples, medianOfMins, sold, salePrice].
 // Each scan is first reduced to [minUnit, medianUnit, quantity] per item
 // (lib/stats.mjs). medianOfMins is the typical lowest listing, comparable
-// with the lowest buyout of a live scan. A scan whose houses all have the
+// with the lowest buyout of a live scan. sold is the estimated number of
+// units sold that day and salePrice the unit price at which half of them
+// sold (lib/sales.mjs), from comparing each scan with the one before it,
+// starting with the last scan of the day before. sold is null for a house
+// with no such pair, and an item sold out before the day's first scan has
+// null prices. A scan whose houses all have the
 // same Last-Modified times as an earlier scan of the day repeats the same API
 // data (for example a manual run shortly after a scheduled one) and is
 // skipped. Days that already have a file are
@@ -15,6 +20,7 @@ import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { oldestKeptDay, utcToday } from './lib/retention.mjs';
+import { addSales, compareHouse, houseState, weightedMedian } from './lib/sales.mjs';
 import { FORMAT } from './lib/scan.mjs';
 import { dataVersion, reduceScan } from './lib/snapshots.mjs';
 import { median } from './lib/stats.mjs';
@@ -32,41 +38,61 @@ const { values: args } = parseArgs({
 const today = utcToday();
 const oldest = oldestKeptDay();
 const outDir = join(args.data, 'daily', args.region);
-const byDay = new Map();
 const scanName = new RegExp(String.raw`^scan-${args.region}-(\d{4})(\d{2})(\d{2})T\d{4}Z\.json\.gz$`);
 const files = existsSync(args.scans) ? readdirSync(args.scans, { recursive: true }) : [];
 
+// Every scan up to the last complete day, oldest first: a day's sales start
+// from the last scan of the day before.
+const scans = [];
 for (const f of files) {
   const match = scanName.exec(basename(f));
   if (!match) continue;
   const day = `${match[1]}-${match[2]}-${match[3]}`;
-  if (day > today || day < oldest) continue;
-  if (day === today && !args['include-today']) continue;
-  if (existsSync(join(outDir, `${day}.json.gz`)) && !args.force) continue;
-  if (!byDay.has(day)) byDay.set(day, []);
-  byDay.get(day).push(join(args.scans, f));
+  if (day > today || (day === today && !args['include-today'])) continue;
+  scans.push({ day, name: basename(f), path: join(args.scans, f) });
 }
+scans.sort((a, b) => a.name.localeCompare(b.name));
+const days = [...new Set(scans.map((s) => s.day))].filter((day) =>
+  day >= oldest && (args.force || !existsSync(join(outDir, `${day}.json.gz`))));
 
 mkdirSync(outDir, { recursive: true });
 
-// One day at a time: a backfill covers about 350 scans, too many to hold reduced in memory.
-for (const [day, paths] of [...byDay].sort()) {
+// One day at a time: a backfill covers about 700 scans, too many to hold reduced in memory.
+for (const day of days) {
+  const first = scans.findIndex((s) => s.day === day);
+  const lead = scans[first - 1]?.day === previousDay(day) ? scans[first - 1] : null;
   const snaps = [];
   const seen = new Set();
-  for (const path of paths.sort()) {
-    const scan = JSON.parse(gunzipSync(readFileSync(path)));
-    if (scan.format !== FORMAT) throw new Error(`${path}: unsupported scan format ${scan.format}`);
-    const key = dataVersion(scan);
+  // House id -> its latest state, and -> Map itemId -> { sold, sales }.
+  const states = new Map();
+  const sales = new Map();
+  for (const entry of [lead, ...scans.filter((s) => s.day === day)]) {
+    if (!entry) continue;
+    const scan = JSON.parse(gunzipSync(readFileSync(entry.path)));
+    if (scan.format !== FORMAT) throw new Error(`${entry.path}: unsupported scan format ${scan.format}`);
+    // The lead scan only starts the sales count, so it is not compared.
+    const key = entry === lead ? null : dataVersion(scan);
     if (key && seen.has(key)) {
-      console.log(`${basename(path)}: same API data as an earlier scan, skipped`);
+      console.log(`${entry.name}: same API data as an earlier scan, skipped`);
       continue;
     }
     if (key) seen.add(key);
-    snaps.push(reduceScan(scan));
+    for (const [houseId, house] of Object.entries(scan.houses)) {
+      const state = houseState(house);
+      const before = states.get(houseId);
+      const comparison = before && compareHouse(before, state);
+      if (comparison) {
+        if (!sales.has(houseId)) sales.set(houseId, new Map());
+        addSales(sales.get(houseId), comparison);
+      }
+      states.set(houseId, state);
+    }
+    if (entry !== lead) snaps.push(reduceScan(scan));
   }
+  if (snaps.length === 0) continue;
   const file = join(outDir, `${day}.json.gz`);
-  writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps))));
-  console.log(`${day}: ${snaps.length} scans -> ${file}`);
+  writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps, sales))));
+  console.log(`${day}: ${snaps.length} scans${lead ? ` after ${lead.name}` : ''} -> ${file}`);
 }
 
 for (const f of readdirSync(outDir)) {
@@ -76,7 +102,7 @@ for (const f of readdirSync(outDir)) {
   }
 }
 
-function aggregateDay(day, snaps) {
+function aggregateDay(day, snaps, sales) {
   const collected = {};
   for (const snap of snaps) {
     for (const [houseId, house] of Object.entries(snap.houses)) {
@@ -89,13 +115,25 @@ function aggregateDay(day, snaps) {
 
   const houses = {};
   for (const [houseId, house] of Object.entries(collected)) {
+    const sold = sales.get(houseId);
     const items = {};
     for (const [itemId, entries] of Object.entries(house.items)) {
       const mins = entries.map((e) => e[0]);
       const qty = entries.reduce((sum, e) => sum + e[2], 0) / entries.length;
-      items[itemId] = [Math.min(...mins), median(entries.map((e) => e[1])), Math.round(qty), entries.length, median(mins)];
+      const s = sold?.get(Number(itemId));
+      items[itemId] = [Math.min(...mins), median(entries.map((e) => e[1])), Math.round(qty), entries.length, median(mins),
+        sold ? s?.sold ?? 0 : null, s ? weightedMedian(s.sales) : null];
+    }
+    for (const [itemId, s] of sold ?? []) {
+      items[itemId] ??= [null, null, 0, 0, null, s.sold, weightedMedian(s.sales)];
     }
     houses[houseId] = { name: house.name, items };
   }
   return { date: day, region: args.region, scans: snaps.length, houses };
+}
+
+function previousDay(day) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }

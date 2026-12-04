@@ -4,21 +4,25 @@
 // House names are not unique (each ruleset group has its own "Alliance
 // Auction House"), so houses are keyed by id. Houses sharing a name are also
 // combined into a group keyed "group:<name>": per day, the median across
-// those houses (the minimum for "min"). Empty houses are left out.
+// those houses (the minimum for "min"). Empty houses are left out, and so
+// are items that sold on some day but were never seen listed.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { median } from './stats.mjs';
 
 // Daily series per item: medianOfMedians, medianOfMins (typical lowest
-// listing), meanQuantity, minUnit. Aggregates written before medianOfMins
-// existed have null there.
-export const SERIES = ['median', 'low', 'qty', 'min'];
+// listing), meanQuantity, minUnit, estimated units sold and the median sale
+// price (lib/sales.mjs). Aggregates written before a field existed have null
+// there.
+export const SERIES = ['median', 'low', 'qty', 'min', 'sold', 'sale'];
 
-// Returns { houses, daysFound }. houses maps a key (house id, or
+// Returns { houses, daysFound, days }. houses maps a key (house id, or
 // "group:<name>") to { id, name, items }, where id is null for groups and
-// items maps an item id to { median, low, qty, min }, each an array with one
-// value per date (null for days without listings).
+// items maps an item id to { median, low, qty, min, sold, sale }, each an
+// array with one value per date (null for days without listings). days has,
+// per date, scans: the number of scans (null for a missing day), and sales:
+// whether the day has sales estimates, as lib/market.mjs expects.
 export function loadWindow(dir, dates) {
   const houses = new Map();
   const getHouse = (key, id, name) => {
@@ -36,11 +40,13 @@ export function loadWindow(dir, dates) {
   };
 
   let daysFound = 0;
+  const days = { scans: dates.map(() => null), sales: dates.map(() => false) };
   dates.forEach((date, dayIndex) => {
     const file = join(dir, `${date}.json.gz`);
     if (!existsSync(file)) return;
     daysFound++;
     const day = JSON.parse(gunzipSync(readFileSync(file)));
+    days.scans[dayIndex] = day.scans ?? null;
     const groups = new Map();
     for (const [houseId, src] of Object.entries(day.houses)) {
       const entries = Object.entries(src.items);
@@ -48,8 +54,9 @@ export function loadWindow(dir, dates) {
       const house = getHouse(Number(houseId), Number(houseId), src.name);
       if (!groups.has(src.name)) groups.set(src.name, new Map());
       const group = groups.get(src.name);
-      for (const [itemId, [min, med, qty, , low = null]] of entries) {
-        const values = { median: med, low, qty, min };
+      for (const [itemId, [min, med, qty, , low = null, sold = null, sale = null]] of entries) {
+        const values = { median: med, low, qty, min, sold, sale };
+        if (sold != null) days.sales[dayIndex] = true;
         setValues(house, Number(itemId), dayIndex, values);
         if (!group.has(itemId)) group.set(itemId, Object.fromEntries(SERIES.map((s) => [s, []])));
         const lists = group.get(itemId);
@@ -65,7 +72,12 @@ export function loadWindow(dir, dates) {
       }
     }
   });
-  return { houses, daysFound };
+  for (const house of houses.values()) {
+    for (const [itemId, item] of house.items) {
+      if (item.median.every((v) => v == null)) house.items.delete(itemId);
+    }
+  }
+  return { houses, daysFound, days };
 }
 
 // Ids of every item listed in any house on any of the dates.

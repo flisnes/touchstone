@@ -10,14 +10,18 @@
 //                                      recipes: [[id, name, professionId, craftedId, minQty, maxQty,
 //                                                 [reagentId, qty, ...], [recipeItemId, ...], skill,
 //                                                 description]] }
-// <out>/data/<region>/meta.json      window days, houses, item classes
+// <out>/data/<region>/meta.json      window days, scans per day and whether each day has sales
+//                                    estimates (lib/market.mjs), houses, item classes
 // <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per item
 //                                    listed in the region or referred to by a recipe
 // <out>/data/<region>/houses/<key>.json
-//                                    [id, latestMedian, latestLow, latestQty, latestDay, windowMedian, days]
-//                                    per item listed in that house; latestDay indexes meta.days
+//                                    [id, latestMedian, latestLow, latestQty, latestDay, windowMedian, days,
+//                                     soldPerDay, salePrice, priceChange, salesChange]
+//                                    per item listed in that house; latestDay indexes meta.days, and
+//                                    the last four are from lib/market.mjs
 // <out>/data/<region>/series/<n>.json
-//                                    { itemId: { houseKey: [median[], low[], qty[], min[]] } }
+//                                    { itemId: { houseKey: [median[], low[], qty[], min[], sold[], sale[]] } },
+//                                    without trailing series that hold no values
 //                                    for item ids with id % BUCKETS == n
 //
 // The item catalog (fetch-catalog.mjs) is optional: without it, items are
@@ -28,6 +32,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
+import { marketStats } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
 import { recipeItemIds } from './lib/crafting.mjs';
 import { SERIES, loadWindow } from './lib/window.mjs';
@@ -53,6 +58,7 @@ rmSync(args.out, { recursive: true, force: true });
 cpSync(args.site, args.out, { recursive: true });
 mkdirSync(join(args.out, 'data'), { recursive: true });
 cpSync(new URL('./lib/window-stats.mjs', import.meta.url), join(args.out, 'window-stats.mjs'));
+cpSync(new URL('./lib/market.mjs', import.meta.url), join(args.out, 'market.mjs'));
 
 const crafting = catalog?.crafting ?? null;
 const recipeIds = crafting ? recipeItemIds(crafting.recipes) : new Set();
@@ -80,7 +86,7 @@ const regions = [];
 const summary = [];
 
 for (const region of available.sort((a, b) => rank(a) - rank(b))) {
-  const { houses, daysFound } = loadWindow(join(dailyRoot, region), dates);
+  const { houses, daysFound, days } = loadWindow(join(dailyRoot, region), dates);
   if (daysFound === 0) continue;
   regions.push(region);
   const dir = join(args.out, 'data', region);
@@ -96,8 +102,8 @@ for (const region of available.sort((a, b) => rank(a) - rank(b))) {
     const rows = [];
     for (const [itemId, series] of [...house.items].sort((a, b) => a[0] - b[0])) {
       listed.add(itemId);
-      (buckets[itemId % BUCKETS][itemId] ??= {})[key] = SERIES.map((s) => series[s]);
-      rows.push(summaryRow(itemId, series));
+      (buckets[itemId % BUCKETS][itemId] ??= {})[key] = trimSeries(SERIES.map((s) => series[s]));
+      rows.push(summaryRow(itemId, series, days));
     }
     writeJson(join(dir, 'houses', `${key}.json`), rows);
   }
@@ -109,6 +115,8 @@ for (const region of available.sort((a, b) => rank(a) - rank(b))) {
   writeJson(join(dir, 'meta.json'), {
     region,
     days: dates,
+    scans: days.scans,
+    sales: days.sales,
     houses: houseList.sort(compareHouses),
     classes: catalog?.classes ?? {},
   });
@@ -130,7 +138,7 @@ const text = `Site in ${args.out}, window ${dates[0]} to ${dates.at(-1)}. ${summ
 console.log(text);
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`, { flag: 'a' });
 
-function summaryRow(itemId, series) {
+function summaryRow(itemId, series, days) {
   let latest = -1;
   for (let i = series.median.length - 1; i >= 0; i--) {
     if (series.median[i] != null) {
@@ -140,7 +148,19 @@ function summaryRow(itemId, series) {
   }
   const values = series.median.filter((v) => v != null);
   if (latest < 0) return [itemId, null, null, null, null, null, 0];
-  return [itemId, series.median[latest], series.low[latest], series.qty[latest], latest, median(values), values.length];
+  const market = marketStats(series, days);
+  return [itemId, series.median[latest], series.low[latest], series.qty[latest], latest, median(values), values.length,
+    round(market.soldPerDay, 1), market.salePrice, round(market.priceChange, 3), round(market.salesChange, 3)];
+}
+
+// Series with no values at the end are left out (sales on days without estimates).
+function trimSeries(list) {
+  while (list.length > 0 && list.at(-1).every((v) => v == null)) list.pop();
+  return list;
+}
+
+function round(value, decimals) {
+  return value == null ? null : Math.round(value * 10 ** decimals) / 10 ** decimals;
 }
 
 function itemRow(id, localLocale) {

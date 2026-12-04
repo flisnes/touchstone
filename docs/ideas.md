@@ -88,7 +88,9 @@ Measured on the EU scans of 2026-11-30 to 2026-12-02 (37 scans, 540 scan pairs o
 - The API data changes every hour: the 30 times two scans were an hour apart, the data differed. Hourly scans halve what is missed and see a 2-hour auction twice. The scans are hourly since 4 Dec 2026; the numbers here are from two-hourly scans.
 - Normal Horde house (114): Linen Cloth had about 60,000 units a day gone with time left against 22,800 listed, so the stock lasts about 10 hours. Over all items the rate goes from 100,000 units an hour in the scan of about 04 UTC to 283,000 in the scan of about 22 UTC. 4,480 of the 7,535 items had 10 units a day or more.
 
-To build: the tracking in the collector, per item and house the units a day, a 24-slot profile of the day and the stock; then in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"), and in the price history three lines and the units sold as a second series in the chart, on an axis of its own at the right, and nothing for items with too few sales. The stock turns over in hours here, so "hours of stock" reads better than days.
+Status: the tracking is in the collector (`collector/lib/sales.mjs`, run by `aggregate.mjs`) with one refinement: a loss priced above an identical auction that stayed in both scans counts as a cancel, for item auctions too (identical: same item, bonus lists and modifiers). The daily aggregates hold the units sold and the median sale price per item and house, and the website shows them with the trends and signals of `collector/lib/market.mjs`. On 2026-12-04, hourly scans counted about 25% more units than every second of the same scans.
+
+Still to build: a 24-slot profile of the day; in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"), and in the price history three lines and the units sold as a second series in the chart, on an axis of its own at the right, and nothing for items with too few sales. The stock turns over in hours here, so "hours of stock" reads better than days.
 
 ## 5. Automatic distribution through CurseForge or Wago
 

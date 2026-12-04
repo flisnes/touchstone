@@ -3,7 +3,7 @@
 Auction house price history for World of Warcraft: Forever, as an in-game addon and a website.
 
 - **Addon:** price history in item tooltips and in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
-- **Website:** <https://flisnes.github.io/wow-auction-ledger/> lists every item with its daily prices, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
+- **Website:** <https://flisnes.github.io/wow-auction-ledger/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
 Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon contains prices for the European region (EU).
 
@@ -53,17 +53,19 @@ Forever has no realms: all characters of one ruleset (PvP, Normal, RP or RP-PvP)
 
 ## Website
 
-The website lists the items of one auction house with the latest daily median, the 29-day median and the typical lowest listing. Search by name or item id, and filter by quality, type or profession.
+The website lists the items of one auction house with the typical lowest listing, the latest daily median, the estimated units sold per day and a market signal. Search by name or item id, and filter by quality, type, profession or market signal.
 
 - Hover over an item to see its in-game tooltip.
-- Select an item to see its tooltip, a daily chart, how the latest price compares with the last 29 days, and its prices in the other houses.
-- Crafted items show their recipe: what it creates, the pattern, plans or formula that teaches it (or a trainer), the materials with their current prices, the cost to craft, and how that compares with buying the item. Recipe items show the recipe they teach, and materials list the recipes they are used in. All of these link to each other.
+- Select an item to see its tooltip, the lowest listing and the price it sells for, a daily chart, how the latest price compares with the last 29 days, and its prices and sales in the other houses.
+- **Sales** are estimated: an auction that disappears before it can have expired, or a stack that shrinks, counts as sold, unless a cheaper identical auction stayed listed. Sales between two scans are missed and some cancels count as sales, so the figures are approximate. The sale price is the price at which half of those units sold.
+- **Market signals** compare the last 7 days with the days before, for example "Demand rising" (price and sales up) or "Cheaper, selling more" (price down, sales up). A thin market sells fewer than one a day.
+- Crafted items show their recipe: what it creates, the pattern, plans or formula that teaches it (or a trainer), the materials with their sale prices, the cost to craft, how that compares with the crafted item's sale price, and how many of it sell a day. Recipe items show the recipe they teach, and materials list the recipes they are used in. All of these link to each other.
 - Each recipe also has a page of its own. Recipes that no listed item leads to, such as enchantments learned from a trainer, appear in the search results as recipes, with their cost to craft.
 - The address holds the selected region, house and item, so links can be shared.
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, builds the addon data, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, builds the addon data, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
 
 | Folder | Content |
 |---|---|
