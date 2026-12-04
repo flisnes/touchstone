@@ -1,0 +1,9 @@
+<!-- Key bindings, listed under "Auction Ledger" in the game's key binding
+     options. The client loads this file by its name; it is not in the TOC.
+     The binding's name (BINDING_NAME_AUCTIONLEDGER_ITEM) and its function are
+     in AuctionLedger.lua. The settings of the addon can set the key as well. -->
+<Bindings>
+	<Binding name="AUCTIONLEDGER_ITEM" category="Auction Ledger">
+		AuctionLedger_ShowHoveredItem()
+	</Binding>
+</Bindings>
