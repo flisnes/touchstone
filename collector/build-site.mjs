@@ -11,7 +11,8 @@
 //                                                 [reagentId, qty, ...], [recipeItemId, ...], skill,
 //                                                 description]] }
 // <out>/data/<region>/meta.json      window days, scans per day and whether each day has sales
-//                                    estimates (lib/market.mjs), houses, item classes
+//                                    estimates (lib/market.mjs), houses (with their ruleset,
+//                                    lib/houses.mjs, in RULESET_HOUSES order), item classes
 // <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per item
 //                                    listed in the region or referred to by a recipe
 // <out>/data/<region>/houses/<key>.json
@@ -35,6 +36,7 @@ import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
 import { marketStats } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
 import { recipeItemIds } from './lib/crafting.mjs';
+import { RULESET_HOUSES, rulesetOf } from './lib/houses.mjs';
 import { SERIES, loadWindow } from './lib/window.mjs';
 
 const { values: args } = parseArgs({
@@ -98,7 +100,7 @@ for (const region of available.sort((a, b) => rank(a) - rank(b))) {
   const buckets = Array.from({ length: BUCKETS }, () => ({}));
   for (const house of houses.values()) {
     const key = house.id == null ? slug(house.name) : String(house.id);
-    houseList.push({ key, id: house.id, name: house.name, items: house.items.size });
+    houseList.push({ key, id: house.id, name: house.name, ruleset: house.id == null ? null : rulesetOf(house.id), items: house.items.size });
     const rows = [];
     for (const [itemId, series] of [...house.items].sort((a, b) => a[0] - b[0])) {
       listed.add(itemId);
@@ -170,11 +172,17 @@ function itemRow(id, localLocale) {
   return [id, item.name.en_US ?? null, local, item.quality, item.classId, item.subclass, item.icon];
 }
 
-// Groups first, then houses by id; groups and houses in Alliance, Horde, other order.
+// Groups first, then houses by ruleset (RULESET_HOUSES order, unknown last)
+// and id; groups and houses of a ruleset in Alliance, Horde, other order.
 function compareHouses(a, b) {
   if ((a.id == null) !== (b.id == null)) return a.id == null ? -1 : 1;
   if (a.id == null) return factionRank(a.name) - factionRank(b.name) || a.name.localeCompare(b.name);
-  return a.id - b.id;
+  return rulesetRank(a.ruleset) - rulesetRank(b.ruleset) || factionRank(a.name) - factionRank(b.name) || a.id - b.id;
+}
+
+function rulesetRank(ruleset) {
+  const i = Object.keys(RULESET_HOUSES).indexOf(ruleset);
+  return i < 0 ? Infinity : i;
 }
 
 function factionRank(name) {

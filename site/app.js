@@ -172,7 +172,7 @@ async function route() {
       Object.assign(state, { region, meta: loaded.meta, items: loaded.items, house: null });
       state.visible = visibleDays(state.meta.days, state.config.retentionDays);
       state.stale = state.visible.some((v) => !v);
-      fillHouses();
+      fillRulesets();
       fillFilters();
     }
     const keys = state.meta.houses.map((h) => h.key);
@@ -188,7 +188,7 @@ async function route() {
       applyFilters();
     }
     $('region').value = region;
-    $('house').value = house;
+    showHouse(house);
     savePrefs({ region, house });
     const hash = hashFor(region, house, want.recipe != null ? recipeKey(want.recipe) : want.item);
     if (location.hash !== hash) history.replaceState(null, '', hash);
@@ -221,27 +221,51 @@ function savePrefs(prefs) {
 
 // ---------- controls ----------
 
-function fillHouses() {
+// Houses are chosen in two steps: the ruleset (or all rulesets, for the
+// faction groups and houses of no known ruleset), then the faction's house.
+const ALL_RULESETS = '';
+
+function rulesetKey(house) {
+  return house?.ruleset ?? ALL_RULESETS;
+}
+
+function fillRulesets() {
+  const select = $('ruleset');
+  select.replaceChildren(new Option('All rulesets', ALL_RULESETS));
+  const rulesets = [...new Set(state.meta.houses.map((h) => h.ruleset).filter(Boolean))];
+  for (const r of rulesets) select.append(new Option(r, r));
+  select.disabled = rulesets.length === 0;
+  $('ruleset-label').hidden = rulesets.length === 0;
+  select.dataset.filled = '';
+}
+
+// Lists the houses of the ruleset of `key` and selects it.
+function showHouse(key) {
+  const current = state.meta.houses.find((h) => h.key === key);
+  const ruleset = rulesetKey(current);
+  const rulesetSelect = $('ruleset');
+  rulesetSelect.value = ruleset;
   const select = $('house');
-  select.replaceChildren();
-  const groups = state.meta.houses.filter((h) => h.id == null);
-  const houses = state.meta.houses.filter((h) => h.id != null);
-  const add = (parent, house, label) => {
-    const option = new Option(label, house.key);
-    option.title = `${house.items} items`;
-    parent.append(option);
-  };
-  if (groups.length > 0) {
-    const og = document.createElement('optgroup');
-    og.label = 'All houses of a faction';
-    for (const g of groups) add(og, g, `${faction(g.name)} (all)`);
-    select.append(og);
+  if (rulesetSelect.dataset.filled !== ruleset) {
+    select.replaceChildren();
+    for (const h of state.meta.houses.filter((h) => rulesetKey(h) === ruleset)) {
+      const label = h.id == null ? `${faction(h.name)} (all)` : `${faction(h.name)} #${h.id}`;
+      const option = new Option(label, h.key);
+      option.title = `${h.items} items`;
+      select.append(option);
+    }
+    rulesetSelect.dataset.filled = ruleset;
   }
-  const og = document.createElement('optgroup');
-  og.label = 'Single house';
-  for (const h of houses) add(og, h, `${faction(h.name)} #${h.id}`);
-  select.append(og);
+  select.value = key;
   select.disabled = false;
+}
+
+// The house of the same faction in another ruleset, else its first house.
+function houseInRuleset(ruleset) {
+  const now = state.meta.houses.find((h) => h.key === state.house);
+  const houses = state.meta.houses.filter((h) => rulesetKey(h) === ruleset);
+  const same = houses.find((h) => faction(h.name) === faction(now?.name ?? ''));
+  return (same ?? houses[0])?.key;
 }
 
 function faction(name) {
@@ -289,6 +313,7 @@ function fillProfessions() {
 
 function wireControls() {
   $('region').addEventListener('change', (e) => go({ region: e.target.value, item: null }));
+  $('ruleset').addEventListener('change', (e) => go({ house: houseInRuleset(e.target.value) }));
   $('house').addEventListener('change', (e) => go({ house: e.target.value }));
   let timer = null;
   $('search').addEventListener('input', () => {
@@ -717,7 +742,8 @@ function renderRecipeDetail(panel) {
 
 function houseLabel(house) {
   if (!house) return '';
-  return house.id == null ? `${faction(house.name)}, all houses` : `${faction(house.name)} #${house.id}`;
+  if (house.id == null) return `${faction(house.name)}, all rulesets`;
+  return house.ruleset ? `${faction(house.name)}, ${house.ruleset}` : `${faction(house.name)} #${house.id}`;
 }
 
 // ---------- crafting ----------
@@ -1110,7 +1136,7 @@ function houseTable(all, id) {
   if (!tbody.children.length) return el('p', { class: 'note' }, 'Not listed in any auction house in the last 29 days.');
   table.append(tbody);
   wrap.append(el('div', { class: 'table-wrap' }, table));
-  wrap.append(el('p', { class: 'note' }, `Lowest: typical lowest listing on the latest day. Sale price and sold per day: last ${RECENT_DAYS} days. The rows for all houses of a faction show the median house.`));
+  wrap.append(el('p', { class: 'note' }, `Lowest: typical lowest listing on the latest day. Sale price and sold per day: last ${RECENT_DAYS} days. A row for all rulesets shows the median of that faction's houses.`));
   return wrap;
 }
 
