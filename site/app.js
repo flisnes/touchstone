@@ -1,5 +1,6 @@
 // Auction Ledger website. Reads the JSON written by collector/build-site.mjs.
-// State lives in the URL hash: #<region>/<house key>/<item id>.
+// State lives in the URL hash: #<region>/<house key>/<item id>, or
+// #<region>/<house key>/r<recipe id> for a recipe.
 import { MIN_DAYS, seriesStats } from './window-stats.mjs';
 
 const PAGE = 100;
@@ -9,6 +10,7 @@ const MEDIAN = 0;
 const LOW = 1;
 const QTY = 2;
 const MIN = 3;
+const RECIPE_CLASS = 9;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +27,10 @@ const state = {
   shown: PAGE,
   sort: { key: 'qty', dir: -1 },
   item: null,
+  // Selected recipe id; item and recipe are not both set.
+  recipe: null,
+  // Rows for recipes that no listed item leads to (recipeRows).
+  recipeRows: [],
   // Summary rows of the current house by item id, for material prices.
   prices: new Map(),
   // Recipe index (loadCrafting), or null without crafting.json.
@@ -90,6 +96,7 @@ async function loadCrafting() {
   const { professions, recipes } = await getJson('data/crafting.json');
   const index = {
     professions: new Map(professions.map(([id, name, iconId]) => [id, { id, name, icon: iconId }])),
+    recipes: new Map(),
     craftedBy: new Map(),
     teaches: new Map(),
     usedIn: new Map(),
@@ -105,6 +112,7 @@ async function loadCrafting() {
     for (let i = 0; i < flat.length; i += 2) reagents.push({ id: flat[i], qty: flat[i + 1] });
     const profession = index.professions.get(professionId);
     const recipe = { id, name, profession, crafted, min, max, reagents, taughtBy, skill, description };
+    index.recipes.set(id, recipe);
     if (crafted != null) add(index.craftedBy, crafted, recipe);
     for (const r of reagents) add(index.usedIn, r.id, recipe);
     for (const t of taughtBy) add(index.teaches, t, recipe);
@@ -120,15 +128,26 @@ async function loadCrafting() {
 // ---------- routing ----------
 
 function parseHash() {
-  const [region, house, item] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
-  return { region, house, item: Number(item) || null };
+  const [region, house, selected = ''] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
+  const recipe = /^r\d+$/.test(selected) ? Number(selected.slice(1)) : null;
+  return { region, house, item: recipe == null ? Number(selected) || null : null, recipe };
 }
 
-function hashFor(region, house, item) {
-  return `#${[region, house, item].filter((p) => p != null).map(encodeURIComponent).join('/')}`;
+// selected: an item id, recipeKey(id) for a recipe, or null.
+function hashFor(region, house, selected) {
+  return `#${[region, house, selected].filter((p) => p != null).map(encodeURIComponent).join('/')}`;
 }
 
-function go({ region = state.region, house = state.house, item = state.item }) {
+function recipeKey(id) {
+  return `r${id}`;
+}
+
+function selection() {
+  return state.recipe != null ? recipeKey(state.recipe) : state.item;
+}
+
+// item: the selection, as for hashFor.
+function go({ region = state.region, house = state.house, item = selection() }) {
   const hash = hashFor(region, house, item);
   if (location.hash === hash) route();
   else location.hash = hash;
@@ -160,16 +179,18 @@ async function route() {
       state.house = house;
       state.rows = rows.map(toRow);
       state.prices = new Map(state.rows.map((r) => [r.id, r]));
+      state.recipeRows = recipeRows();
       state.shown = PAGE;
       applyFilters();
     }
     $('region').value = region;
     $('house').value = house;
     savePrefs({ region, house });
-    const hash = hashFor(region, house, want.item);
+    const hash = hashFor(region, house, want.recipe != null ? recipeKey(want.recipe) : want.item);
     if (location.hash !== hash) history.replaceState(null, '', hash);
 
     state.item = want.item;
+    state.recipe = want.recipe;
     markCurrentRow();
     showLayout();
     await renderDetail(token);
@@ -287,8 +308,9 @@ function wireControls() {
   });
   $('rows').addEventListener('click', (e) => {
     if (e.target.closest('a')) return;
-    const tr = e.target.closest('tr[data-id]');
-    if (tr) go({ item: Number(tr.dataset.id) });
+    const tr = e.target.closest('tr[data-id], tr[data-recipe-id]');
+    if (tr?.dataset.recipeId) go({ item: recipeKey(tr.dataset.recipeId) });
+    else if (tr) go({ item: Number(tr.dataset.id) });
   });
 }
 
@@ -321,7 +343,13 @@ function applyFilters() {
   const cls = $('class').value;
   const profession = Number($('profession').value) || null;
   const id = terms.length === 1 && /^\d+$/.test(terms[0]) ? Number(terms[0]) : null;
-  state.filtered = state.rows.filter((r) => {
+  state.filtered = [...state.rows, ...state.recipeRows].filter((r) => {
+    if (r.recipe) {
+      if (quality || id != null) return false;
+      if (cls && cls !== String(RECIPE_CLASS)) return false;
+      if (profession && r.recipe.profession?.id !== profession) return false;
+      return terms.every((t) => r.search.includes(t));
+    }
     if (quality && r.item.quality !== quality) return false;
     if (cls && String(r.item.classId) !== cls) return false;
     if (profession && !state.crafting.professionsOf.get(r.id)?.has(profession)) return false;
@@ -347,6 +375,7 @@ function renderRows() {
   const tbody = $('rows');
   const last = state.visible.lastIndexOf(true);
   const rows = state.filtered.slice(0, state.shown).map((r) => {
+    if (r.recipe) return recipeTableRow(r.recipe);
     const tr = el('tr', { 'data-id': r.id });
     if (r.id === state.item) tr.setAttribute('aria-current', 'true');
     const nameCell = el('td', { class: 'name-cell' }, itemLink(r.item, hashFor(state.region, state.house, r.id)));
@@ -365,8 +394,11 @@ function renderRows() {
   });
   tbody.replaceChildren(...rows);
   const total = state.filtered.length;
-  const of = total === state.rows.length ? '' : ` of ${state.rows.length.toLocaleString('en-US')}`;
-  $('count').textContent = `${total.toLocaleString('en-US')}${of} items listed in the last 29 days`;
+  const recipes = state.filtered.filter((r) => r.recipe).length;
+  const items = total - recipes;
+  const of = items === state.rows.length ? '' : ` of ${state.rows.length.toLocaleString('en-US')}`;
+  const extra = recipes > 0 ? `, and ${recipes.toLocaleString('en-US')} recipe${recipes > 1 ? 's' : ''} with no listed item` : '';
+  $('count').textContent = `${items.toLocaleString('en-US')}${of} items listed in the last 29 days${extra}`;
   const more = $('more');
   more.hidden = state.shown >= total;
   more.textContent = `Show ${Math.min(PAGE, total - state.shown)} more`;
@@ -374,9 +406,44 @@ function renderRows() {
 
 function markCurrentRow() {
   for (const tr of $('rows').children) {
-    if (Number(tr.dataset.id) === state.item) tr.setAttribute('aria-current', 'true');
+    const current = tr.dataset.recipeId
+      ? Number(tr.dataset.recipeId) === state.recipe
+      : Number(tr.dataset.id) === state.item;
+    if (current) tr.setAttribute('aria-current', 'true');
     else tr.removeAttribute('aria-current');
   }
+}
+
+// A recipe gets a row of its own only when no listed item leads to it: its
+// crafted item and its recipe items are not listed in the current house.
+// Recipes reached through a listed item are shown on that item.
+function recipeRows() {
+  if (!state.crafting) return [];
+  const rows = [];
+  for (const recipe of state.crafting.recipes.values()) {
+    const listed = (recipe.crafted != null && state.prices.has(recipe.crafted)) || recipe.taughtBy.some((t) => state.prices.has(t));
+    if (listed) continue;
+    rows.push({
+      recipe,
+      id: recipe.id,
+      name: recipe.name,
+      search: recipe.name.toLowerCase(),
+      latest: null, low: null, qty: null, day: null, median: null, days: null, change: null,
+    });
+  }
+  return rows;
+}
+
+function recipeTableRow(recipe) {
+  const tr = el('tr', { 'data-recipe-id': recipe.id, class: 'recipe-row' });
+  if (recipe.id === state.recipe) tr.setAttribute('aria-current', 'true');
+  const { total, missing } = materialCost(recipe);
+  const cost = el('td', { class: 'recipe-cell', colspan: 6 });
+  if (recipe.reagents.length > 0 && missing < recipe.reagents.length) {
+    cost.append('Cost to craft ', missing > 0 ? 'at least ' : '', money(total));
+  }
+  tr.append(el('td', { class: 'name-cell' }, recipeLink(recipe, 24, { kind: true })), cost);
+  return tr;
 }
 
 // Links carry data-item, which shows the item's tooltip on hover.
@@ -439,14 +506,30 @@ function fallbackLines(id) {
   return [[item.name ?? `Item ${id}`, `q:${item.quality ?? 'COMMON'}`]];
 }
 
-// One floating tooltip follows the mouse over any [data-item] element. Touch
-// input opens the item instead, whose panel shows the same lines.
+// A recipe's tooltip, in the style of a profession window entry.
+function recipeTooltipLines(recipe) {
+  const lines = [[recipe.name, 'q:COMMON'], [`${recipe.profession?.name ?? 'Profession'} recipe`, 'd']];
+  if (recipe.skill != null) lines.push([`Requires ${recipe.profession?.name ?? 'Skill'} (${recipe.skill})`]);
+  if (recipe.crafted != null) {
+    const made = recipe.min === recipe.max ? recipe.min : `${recipe.min}–${recipe.max}`;
+    lines.push([`Creates ${itemInfo(recipe.crafted).name ?? `Item ${recipe.crafted}`}${made === 1 ? '' : ` × ${made}`}`]);
+  }
+  if (recipe.reagents.length > 0) {
+    const names = recipe.reagents.map(({ id, qty }) => `${itemInfo(id).name ?? `Item ${id}`}${qty > 1 ? ` (${qty})` : ''}`);
+    lines.push([`Reagents: ${names.join(', ')}`]);
+  }
+  if (recipe.description) lines.push([recipe.description, 'y']);
+  return lines;
+}
+
+// One floating tooltip follows the mouse over any [data-item] or
+// [data-recipe] element. Touch input opens the item or recipe instead.
 const hover = { target: null, box: null, x: 0, y: 0 };
 
 function wireTooltips() {
   document.addEventListener('pointerover', (e) => {
     if (e.pointerType !== 'mouse') return;
-    const target = e.target.closest('[data-item]');
+    const target = e.target.closest('[data-item], [data-recipe]');
     if (!target || target === hover.target) return;
     showTooltip(target, e);
   });
@@ -471,10 +554,16 @@ function wireTooltips() {
 }
 
 function showTooltip(target, e) {
-  const id = Number(target.dataset.item);
   hover.target = target;
   hover.x = e.clientX;
   hover.y = e.clientY;
+  if (target.dataset.recipe) {
+    const recipe = state.crafting?.recipes.get(Number(target.dataset.recipe));
+    if (recipe) setTooltip(recipeTooltipLines(recipe));
+    else hideTooltip();
+    return;
+  }
+  const id = Number(target.dataset.item);
   setTooltip(fallbackLines(id));
   itemTooltip(id).then((lines) => {
     if (hover.target === target && lines) setTooltip(lines);
@@ -516,10 +605,14 @@ function hideTooltip() {
 async function renderDetail(token) {
   const panel = $('detail');
   chartObserver?.disconnect();
+  if (state.recipe != null) {
+    renderRecipeDetail(panel);
+    return;
+  }
   if (state.item == null) {
     panel.className = 'detail empty';
     panel.replaceChildren(el('p', {}, 'Select an item to see its tooltip, its daily prices, how the latest price compares with the last 29 days, how it is crafted and what it costs to craft, and its prices in the other auction houses.'));
-    delete panel.dataset.item;
+    delete panel.dataset.selected;
     return;
   }
   const region = state.region;
@@ -532,20 +625,11 @@ async function renderDetail(token) {
   const houseInfo = state.meta.houses.find((h) => h.key === house);
   const series = (all[house] ?? [[], [], [], []]).map((s) => state.meta.days.map((_, i) => (state.visible[i] ? s[i] ?? null : null)));
 
-  panel.className = 'detail';
-  const head = el('div', { class: 'detail-head' });
-  head.append(icon(item, 40));
-  const title = el('div');
   const h2 = el('h2', { class: `q-${item.quality ?? 'COMMON'}` }, item.name ?? `Item ${id}`);
   if (item.local) h2.append(el('span', { class: 'local' }, item.local));
   const kind = [state.meta.classes[item.classId], item.subclass].filter(Boolean);
   if (kind[0] === kind[1]) kind.pop();
-  title.append(h2, el('div', { class: 'meta' }, [...kind, `item ${id}`, houseLabel(houseInfo)].join(' · ')));
-  const close = el('button', { class: 'close', type: 'button', 'aria-label': 'Close' }, '×');
-  close.addEventListener('click', () => go({ item: null }));
-  head.append(title, close);
-
-  const parts = [head];
+  const parts = [detailHead(icon(item, 40), h2, [...kind, `item ${id}`, houseLabel(houseInfo)])];
   // The header shows the name, so the tooltip starts at its second line.
   const body = lines?.slice(1) ?? [];
   if (body.length > 0) parts.push(tooltipBox(body));
@@ -573,14 +657,41 @@ async function renderDetail(token) {
   parts.push(houseTable(all, id));
   const usedIn = usedInSection(id);
   if (usedIn) parts.push(usedIn);
+  showDetail(panel, parts);
+}
+
+function detailHead(iconEl, h2, meta) {
+  const head = el('div', { class: 'detail-head' }, iconEl);
+  const close = el('button', { class: 'close', type: 'button', 'aria-label': 'Close' }, '×');
+  close.addEventListener('click', () => go({ item: null }));
+  head.append(el('div', {}, h2, el('div', { class: 'meta' }, meta.join(' · '))), close);
+  return head;
+}
+
+// A new selection starts at the top of the panel, which scrolls on its own
+// on wide screens; a change of house keeps the position.
+function showDetail(panel, parts) {
+  panel.className = 'detail';
   panel.replaceChildren(...parts);
-  // A new item starts at the top of the panel, which scrolls on its own on
-  // wide screens; a change of house keeps the position.
-  if (panel.dataset.item !== String(id)) {
+  const selected = String(selection());
+  if (panel.dataset.selected !== selected) {
     panel.scrollTop = 0;
     if (window.matchMedia('(max-width: 1099px)').matches) panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
-  panel.dataset.item = String(id);
+  panel.dataset.selected = selected;
+}
+
+function renderRecipeDetail(panel) {
+  const recipe = state.crafting?.recipes.get(state.recipe);
+  if (!recipe) {
+    showDetail(panel, [el('p', {}, `Recipe ${state.recipe} is not known.`)]);
+    return;
+  }
+  const house = state.meta.houses.find((h) => h.key === state.house);
+  const kind = `${recipe.profession?.name ?? 'Profession'} recipe`;
+  const parts = [detailHead(icon({ icon: recipeIcon(recipe) }, 40), el('h2', {}, recipe.name), [kind, `recipe ${recipe.id}`, houseLabel(house)])];
+  parts.push(recipeCard(recipe, null, { head: false }), craftingNote());
+  showDetail(panel, parts);
 }
 
 function houseLabel(house) {
@@ -622,24 +733,55 @@ function craftingSections(id) {
       el('h3', {}, 'Teaches'),
       ...taught.map((r) => recipeCard(r, id))));
   }
-  if (sections.length > 0) {
-    const house = state.meta.houses.find((h) => h.key === state.house);
-    sections.push(el('p', { class: 'note' },
-      `Material prices are the latest daily medians in ${houseLabel(house)}. Materials sold by vendors can cost less there. ` +
-      'A recipe that no recipe item teaches is learned from a trainer, or for a few recipes, from a quest.'));
-  }
+  if (sections.length > 0) sections.push(craftingNote());
   return sections;
 }
 
-function recipeCard(recipe, currentId) {
+function craftingNote() {
+  const house = state.meta.houses.find((h) => h.key === state.house);
+  return el('p', { class: 'note' },
+    `Material prices are the latest daily medians in ${houseLabel(house)}. Materials sold by vendors can cost less there. ` +
+    'A recipe that no recipe item teaches is learned from a trainer, or for a few recipes, from a quest.');
+}
+
+// The crafted item's icon, else the profession's.
+function recipeIcon(recipe) {
+  const crafted = recipe.crafted != null ? state.items.get(recipe.crafted)?.icon : null;
+  return crafted ?? recipe.profession?.icon ?? null;
+}
+
+// Link to a recipe's own view. kind adds "<Profession> recipe" below the name.
+function recipeLink(recipe, size = 20, { kind = false } = {}) {
+  const a = el('a', { class: 'item-link recipe-link', href: hashFor(state.region, state.house, recipeKey(recipe.id)), 'data-recipe': recipe.id });
+  const name = el('span', { class: 'item-name' }, recipe.name);
+  if (kind) name.append(el('span', { class: 'local' }, `${recipe.profession?.name ?? 'Profession'} recipe`));
+  a.append(icon({ icon: recipeIcon(recipe) }, size), name);
+  return a;
+}
+
+// Sum of the materials' latest daily medians; missing counts the unpriced ones.
+function materialCost(recipe) {
+  let total = 0;
+  let missing = 0;
+  for (const { id, qty } of recipe.reagents) {
+    const each = priceOf(id);
+    if (each == null) missing++;
+    else total += each * qty;
+  }
+  return { total, missing };
+}
+
+// head: false leaves out the name, for the recipe's own view.
+function recipeCard(recipe, currentId, { head = true } = {}) {
   const card = el('article', { class: 'recipe' });
   const profession = recipe.profession;
-  const head = el('div', { class: 'recipe-head' });
-  if (profession?.icon != null) head.append(icon({ icon: profession.icon }, 28));
-  head.append(el('div', {},
-    el('div', { class: 'recipe-name' }, recipe.name),
-    el('div', { class: 'recipe-kind' }, `${profession?.name ?? 'Profession'} recipe`)));
-  card.append(head);
+  if (head) {
+    const top = el('div', { class: 'recipe-head' });
+    if (profession?.icon != null) top.append(icon({ icon: profession.icon }, 28));
+    const name = el('a', { class: 'recipe-name', href: hashFor(state.region, state.house, recipeKey(recipe.id)), 'data-recipe': recipe.id }, recipe.name);
+    top.append(el('div', {}, name, el('div', { class: 'recipe-kind' }, `${profession?.name ?? 'Profession'} recipe`)));
+    card.append(top);
+  }
 
   const facts = el('dl', { class: 'recipe-facts' });
   const fact = (label, ...value) => facts.append(el('dt', {}, label), el('dd', {}, ...value));
@@ -670,13 +812,10 @@ function materialsTable(recipe, currentId) {
     el('th', { class: 'num' }, 'Each'),
     el('th', { class: 'num' }, 'Total'))));
   const tbody = el('tbody');
-  let total = 0;
-  let missing = 0;
+  const { total, missing } = materialCost(recipe);
   for (const { id, qty } of recipe.reagents) {
     const each = priceOf(id);
     const sum = each == null ? null : each * qty;
-    if (sum == null) missing++;
-    else total += sum;
     tbody.append(el('tr', {},
       el('td', { class: 'qty' }, `${qty}×`),
       el('td', { class: 'mat' }, itemMention(id, currentId)),
@@ -726,16 +865,8 @@ function usedInSection(id) {
   const list = el('ul', { class: 'used-in' });
   for (const recipe of sorted) {
     const qty = recipe.reagents.find((r) => r.id === id)?.qty ?? 1;
-    // Recipes without an item link to their recipe item, if any.
-    let label;
-    if (recipe.crafted != null) {
-      label = itemRef(recipe.crafted);
-    } else {
-      const target = recipe.taughtBy[0];
-      const attrs = target == null ? { class: 'item-link' } : { class: 'item-link', href: hashFor(state.region, state.house, target), 'data-item': target };
-      label = el(target == null ? 'span' : 'a', attrs,
-        icon({ icon: recipe.profession?.icon ?? null }, 20), el('span', { class: 'item-name' }, recipe.name));
-    }
+    // Recipes that create no item (enchantments) link to the recipe.
+    const label = recipe.crafted != null ? itemRef(recipe.crafted) : recipeLink(recipe);
     list.append(el('li', {}, label, el('span', { class: 'muted' }, `${recipe.profession?.name ?? ''} · ${qty}×`)));
   }
   section.append(list);

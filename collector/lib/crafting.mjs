@@ -10,6 +10,10 @@
 import { mapLimit } from './bnet.mjs';
 
 const RECIPE_CLASS = 9;
+// The Forever namespace also lists Season of Discovery recipes, in a category
+// of their own. Their items are not in Forever's auction houses: on
+// 2026-12-04, 1 of 287 led to an item listed in the EU Horde houses.
+const EXCLUDED_CATEGORIES = /^season of discovery$/i;
 
 export async function fetchRecipes(api, { concurrency = 8 } = {}) {
   const { body: index } = await api.get('/data/wow/profession/index', 'static');
@@ -25,6 +29,7 @@ export async function fetchRecipes(api, { concurrency = 8 } = {}) {
     for (const tier of profession.skill_tiers ?? []) {
       const { body } = await api.get(`/data/wow/profession/${id}/skill-tier/${tier.id}`, 'static');
       for (const category of body.categories ?? []) {
+        if (EXCLUDED_CATEGORIES.test(category.name ?? '')) continue;
         for (const recipe of category.recipes ?? []) {
           if (!refs.has(recipe.id)) refs.set(recipe.id, { profession: id, category: category.name });
         }

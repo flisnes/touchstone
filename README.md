@@ -58,6 +58,7 @@ The website lists the items of one auction house with the latest daily median, t
 - Hover over an item to see its in-game tooltip.
 - Select an item to see its tooltip, a daily chart, how the latest price compares with the last 29 days, and its prices in the other houses.
 - Crafted items show their recipe: what it creates, the pattern, plans or formula that teaches it (or a trainer), the materials with their current prices, the cost to craft, and how that compares with buying the item. Recipe items show the recipe they teach, and materials list the recipes they are used in. All of these link to each other.
+- Each recipe also has a page of its own. Recipes that no listed item leads to, such as enchantments learned from a trainer, appear in the search results as recipes, with their cost to craft.
 - The address holds the selected region, house and item, so links can be shared.
 
 ## How it works

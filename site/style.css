@@ -378,3 +378,8 @@ details .table-wrap { margin-top: 6px; }
 }
 .used-in li .muted { flex: none; font-size: 13px; }
 .used-in.collapsed li:nth-child(n + 9) { display: none; }
+
+.more[hidden] { display: none; }
+a.recipe-name { display: block; color: inherit; text-decoration: none; }
+a.recipe-name:hover { text-decoration: underline; }
+.items td.recipe-cell { color: var(--text-2); font-size: 13px; }
