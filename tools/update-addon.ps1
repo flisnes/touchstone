@@ -7,7 +7,7 @@ Installs the latest Auction Ledger release into a WoW AddOns folder.
 #>
 param(
     [Parameter(Mandatory)] [string] $AddOnsPath,
-    [string] $Repo = 'flisnes/auction-ledger'
+    [string] $Repo = 'flisnes/wow-auction-ledger'
 )
 $ErrorActionPreference = 'Stop'
 

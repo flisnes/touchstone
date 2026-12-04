@@ -7,15 +7,17 @@
 // same Last-Modified times as an earlier scan of the day repeats the same API
 // data (for example a manual run shortly after a scheduled one) and is
 // skipped. Days that already have a file are
-// skipped unless --force is given. Today is skipped as incomplete.
+// skipped unless --force is given. Today is skipped as incomplete, unless
+// --include-today is given (development builds, tools/dev-sync.ps1).
 // Daily files older than the retention window are deleted.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { oldestKeptDay, utcToday } from './lib/retention.mjs';
-import { FORMAT, decodeHouse } from './lib/scan.mjs';
-import { median, summarizeAuctions } from './lib/stats.mjs';
+import { FORMAT } from './lib/scan.mjs';
+import { dataVersion, reduceScan } from './lib/snapshots.mjs';
+import { median } from './lib/stats.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -23,6 +25,7 @@ const { values: args } = parseArgs({
     scans: { type: 'string', default: 'scans' },
     data: { type: 'string', default: 'data' },
     force: { type: 'boolean', default: false },
+    'include-today': { type: 'boolean', default: false },
   },
 });
 
@@ -37,7 +40,8 @@ for (const f of files) {
   const match = scanName.exec(basename(f));
   if (!match) continue;
   const day = `${match[1]}-${match[2]}-${match[3]}`;
-  if (day >= today || day < oldest) continue;
+  if (day > today || day < oldest) continue;
+  if (day === today && !args['include-today']) continue;
   if (existsSync(join(outDir, `${day}.json.gz`)) && !args.force) continue;
   if (!byDay.has(day)) byDay.set(day, []);
   byDay.get(day).push(join(args.scans, f));
@@ -70,21 +74,6 @@ for (const f of readdirSync(outDir)) {
     rmSync(join(outDir, f));
     console.log(`${f.slice(0, 10)}: older than the retention window, deleted`);
   }
-}
-
-// The houses' Last-Modified times, or null if any house lacks one.
-function dataVersion(scan) {
-  const entries = Object.entries(scan.houses).sort(([a], [b]) => a - b);
-  if (entries.length === 0 || entries.some(([, h]) => !h.lastModified)) return null;
-  return entries.map(([id, h]) => `${id}=${h.lastModified}`).join(';');
-}
-
-function reduceScan(scan) {
-  const houses = {};
-  for (const [houseId, house] of Object.entries(scan.houses)) {
-    houses[houseId] = { name: house.name, items: summarizeAuctions(decodeHouse(house)) };
-  }
-  return { houses };
 }
 
 function aggregateDay(day, snaps) {

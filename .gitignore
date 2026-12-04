@@ -2,6 +2,8 @@ node_modules/
 .env
 out/
 scans/
+snapshots/
 data/
 dist/
 _site/
+addon/AuctionLedger/Data.lua

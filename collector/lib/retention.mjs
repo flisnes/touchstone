@@ -19,8 +19,9 @@ export function oldestKeptDay(now = new Date()) {
   return addDays(utcToday(now), -WINDOW_DAYS);
 }
 
-// The window's days, oldest first, ending yesterday.
-export function windowDays(now = new Date()) {
+// The window's days, oldest first, ending yesterday. With includeToday the
+// incomplete current day is appended (development builds, tools/dev-sync.ps1).
+export function windowDays(now = new Date(), { includeToday = false } = {}) {
   const oldest = oldestKeptDay(now);
-  return Array.from({ length: WINDOW_DAYS }, (_, i) => addDays(oldest, i));
+  return Array.from({ length: WINDOW_DAYS + (includeToday ? 1 : 0) }, (_, i) => addDays(oldest, i));
 }
