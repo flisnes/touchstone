@@ -43,8 +43,8 @@ jobs:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
 
-      # Scans are up to about 7 MB each, about 5 GB per large region for 29
-      # days. They are release assets because releases have no total size
+      # Scans are up to about 12 MB each, about 8 GB for the largest region
+      # for 29 days. They are release assets because releases have no total size
       # limit, while artifacts count against a 500 MB storage quota on the
       # free plan. One release per region keeps each under the 1000-asset limit.
       - name: Upload scan to the region's scans release

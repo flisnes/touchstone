@@ -63,7 +63,7 @@ A Horde character on the Normal ruleset needs only that ruleset's Horde and Blac
 
 ## 3. Detailed hourly data for development
 
-Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 7 MB per EU or US scan, one per hour since 4 Dec 2026 (every two hours before), about 11 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
+Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 12 MB per EU scan and 9 MB per US scan, one per hour since 4 Dec 2026 (every two hours before), about 15 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
 - Use: time-of-day patterns, how quickly cheap listings sell (auction ids are kept), whether the addon would gain from more than one value per day, and random-suffix prices (bonus lists are kept).
 - A development build shows one value per scan in game (`tools/dev-sync.ps1`, see "Development setup" in the README). To ship that in the release, the size has to come down first: 3 days of hourly scans for all houses are about 24 MB of `Data.lua`.
 
