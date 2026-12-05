@@ -33,7 +33,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
-import { marketStats } from './lib/market.mjs';
+import { marketStats, roundMarket } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
 import { recipeItemIds } from './lib/crafting.mjs';
 import { RULESET_HOUSES, rulesetOf } from './lib/houses.mjs';
@@ -150,19 +150,15 @@ function summaryRow(itemId, series, days) {
   }
   const values = series.median.filter((v) => v != null);
   if (latest < 0) return [itemId, null, null, null, null, null, 0];
-  const market = marketStats(series, days);
+  const market = roundMarket(marketStats(series, days));
   return [itemId, series.median[latest], series.low[latest], series.qty[latest], latest, median(values), values.length,
-    round(market.soldPerDay, 1), market.salePrice, round(market.priceChange, 3), round(market.salesChange, 3)];
+    market.soldPerDay, market.salePrice, market.priceChange, market.salesChange];
 }
 
 // Series with no values at the end are left out (sales on days without estimates).
 function trimSeries(list) {
   while (list.length > 0 && list.at(-1).every((v) => v == null)) list.pop();
   return list;
-}
-
-function round(value, decimals) {
-  return value == null ? null : Math.round(value * 10 ** decimals) / 10 ** decimals;
 }
 
 function itemRow(id, localLocale) {

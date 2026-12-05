@@ -6,6 +6,8 @@
 
 Data.lua
 AuctionLedger.lua
+Chart.lua
 Trades.lua
 VendorPrice.lua
 Ledger.lua
+Window.lua

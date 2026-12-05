@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildCatalog, searchAll } from './catalog.mjs';
+import { gzipSync } from 'node:zlib';
+import { buildCatalog, readItemNames, searchAll } from './catalog.mjs';
 
 const item = (id, en, extra = {}) => ({
   id,
@@ -57,4 +61,27 @@ test('search pages by id range until a short page', async () => {
   assert.equal(queries.length, 3);
   assert.match(queries[1][0], /id=\[2000,/);
   assert.equal(queries[0][1], 'static-classic1x');
+});
+
+test('item names are read from the catalog file and from the website\'s item list', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'catalog-'));
+  try {
+    const catalog = buildCatalog([{
+      items: [item(2589, 'Linen Cloth'), item(647, 'Destiny', { quality: { type: 'EPIC' } }), item(5, null, { name: {} })],
+      media: [],
+    }]);
+    writeFileSync(join(tmp, 'catalog.json.gz'), gzipSync(JSON.stringify({ region: 'eu', ...catalog })));
+    // [id, name, localName, quality, classId, subclass, icon], as build-site.mjs writes it.
+    writeFileSync(join(tmp, 'items.json'), JSON.stringify([
+      [647, 'Destiny', null, 'EPIC', 2, 'Sword', 135317],
+      [2589, 'Linen Cloth', null, 'COMMON', 7, 'Cloth', 132889],
+      [5, null, null, null, null, null, null],
+    ]));
+    const expected = [[647, { name: 'Destiny', quality: 4 }], [2589, { name: 'Linen Cloth', quality: 1 }]];
+    for (const file of ['catalog.json.gz', 'items.json']) {
+      assert.deepEqual([...readItemNames(join(tmp, file))].sort((a, b) => a[0] - b[0]), expected, file);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -2,7 +2,7 @@
 
 Auction house price history for World of Warcraft: Forever, as an in-game addon and a website.
 
-- **Addon:** price history in item tooltips and in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
+- **Addon:** prices in item tooltips, a Ledger window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/wow-auction-ledger/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
 Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon contains prices for the European region (EU).
@@ -26,8 +26,11 @@ Your settings and trade log are kept in the game's saved variables and survive u
 ## Using the addon
 
 - **Tooltips:** every item tooltip shows the latest daily median and the 7-day and 29-day averages, and names the auction house the prices are from.
+- **Ledger window:** `/ledger` opens a window that works anywhere, with the tabs Item, Trades and Settings. The Item tab shows what an item usually costs, what it sells for, how many sell a day, where the market is going, and a chart of the lowest listing, the sale price and the units sold. To pick an item, type in the search box, shift-click the item while the window is open, or bind a key that opens the window for the item under the mouse (in the settings, or in the game's key bindings under "Auction Ledger"). The items you looked at are listed at the left, and Watch keeps one at the top of that list.
+- **Search:** the search box of the Ledger window lists, as you type, the items that have every typed word in their English name, in any order and also as part of a word: `dyn sol` finds Solid Dynamite. An item id works too, and a shift-click on an item with the cursor in the box puts its name there. Click an item, or press Enter for the marked one; the arrow keys and the mouse wheel move through the list, and Esc clears the search.
+- **Comparing houses:** the buttons Alliance, Horde and Blackwater in the Ledger window show the item in another house of your ruleset. This does not change the tooltips.
+- **Age of the prices:** the Ledger window tells how old its newest prices are. The text turns amber when a newer release is out and red when the data is more than two days old.
 - **Auction house window:** the item you select or put in the sell slot shows its price history with a chart.
-- **Price history anywhere:** `/ledger <item link or id>` opens the chart in a window of its own. You can also bind a key that opens it for the item under the mouse (in the addon settings, or in the game's key bindings under "Auction Ledger").
 - **Ledger tab:** the auction house window gets a Ledger tab with the trade log and the settings.
 - **Trade log:** purchases and sales are recorded when you collect their mail from the mailbox, with totals per item, per category and overall, for one character or all of them. A sale counts with its proceeds after the auction house cut. Deposits and vendor sales are not tracked.
 - **Vendor price marks:** in the auction house browse results and item listings, a green row costs at most what a vendor pays for the item, and a yellow row up to 10% more. Such a purchase risks little, since the item can be sold to a vendor. The vendor price comes from the game client until you sell the item to a vendor, after which the addon uses the price the vendor paid.
@@ -36,10 +39,11 @@ Your settings and trade log are kept in the game's saved variables and survive u
 
 | Command | Effect |
 |---|---|
-| `/ledger` | Show the dates of the price data, the house in use and the commands |
-| `/ledger <item link or id>` | Open an item's price history |
+| `/ledger` | Open or close the Ledger window |
+| `/ledger <item name, link or id>` | Open the Ledger window on an item, or on the search results when several items have the name |
 | `/ledger trades` | Open the trade log |
 | `/ledger settings` | Open the settings |
+| `/ledger help` | Show the dates of the price data, the house in use and the commands |
 | `/ledger house` | List the auction houses, the one in use and your ruleset |
 | `/ledger house <n>` | Use house `<n>` for your ruleset and faction |
 | `/ledger house auto` | Use the detected house again |

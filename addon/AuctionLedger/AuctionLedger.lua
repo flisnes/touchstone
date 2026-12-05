@@ -6,10 +6,10 @@ local houseKey        -- key into DATA.houses: a house id or "group:<house name>
 local houseLabel = "" -- "<faction>: <ruleset>" of that house, for the tooltip
 local characterKey    -- "<ruleset>-<faction>", the key for the saved house choice
 local seriesCache = {}
+local seriesIndex = {} -- [name in DATA.seriesFields] = its position in an item's string
 local scanLabels = {} -- [index into DATA.scanTimes] = the scan's local time, as text
 local tooltipItems = setmetatable({}, { __mode = "k" })   -- [tooltip] = the item it shows
 
-local GRAPH_WIDTH = 360
 local PANEL_WIDTH, PANEL_HEIGHT = 290, 290
 local SOURCE_TEXT = "Source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard."
 
@@ -48,7 +48,7 @@ local function shortMoney(copper)
 	return formatMoney(copper)
 end
 
-ns.say, ns.formatMoney, ns.getItemInfo = say, formatMoney, getItemInfo
+ns.say, ns.formatMoney, ns.shortMoney, ns.getItemInfo = say, formatMoney, shortMoney, getItemInfo
 
 -- Days before this date (UTC, YYYY-MM-DD) are not shown, so an addon that has
 -- not been updated stops displaying data older than the API terms allow.
@@ -69,15 +69,29 @@ local function parseSeries(raw, shown)
 	return values, n
 end
 
--- An item's prices in the active house: one value per day, or with perScan
--- one per scan. Only a development build has scans (DATA.scanTimes, built by
--- tools/dev-sync.ps1). entry.labels names the values.
-local function getSeries(itemId, perScan)
-	local house = DATA and houseKey and DATA.houses[houseKey]
-	local source = house and (perScan and house.scans or not perScan and house.items)
+-- The nth of the parts of raw that ";" separates, or nil.
+local function seriesPart(raw, n)
+	local i = 0
+	for part in (raw .. ";"):gmatch("([^;]*);") do
+		i = i + 1
+		if i == n then return part end
+	end
+end
+
+-- An item's daily series in a house (default: the active one): one value per
+-- day of DATA.days. field is a name in DATA.seriesFields: "median" (default),
+-- "low" (the typical lowest listing), "sold" (estimated units) or "sale" (the
+-- price it sold for). With perScan it is the median of each scan, which only a
+-- development build has (DATA.scanTimes, built by tools/dev-sync.ps1).
+-- entry.labels names the values. Nil if the house does not list the item.
+local function getSeries(itemId, perScan, field, house)
+	house = house or houseKey
+	local data = DATA and house and DATA.houses[house]
+	local source = data and (perScan and data.scans or not perScan and data.items)
 	local raw = source and source[itemId]
 	if not raw then return nil end
-	local key = (perScan and "scan:" or "day:") .. tostring(houseKey) .. ":" .. itemId
+	field = perScan and "scan" or field or "median"
+	local key = field .. ":" .. tostring(house) .. ":" .. itemId
 	local entry = seriesCache[key]
 	if not entry then
 		local values, n
@@ -86,13 +100,164 @@ local function getSeries(itemId, perScan)
 			values, n = parseSeries(raw, function(i) return DATA.scanTimes[i] and DATA.scanTimes[i] >= cutoff end)
 		else
 			local cutoff = cutoffDay()
-			values, n = parseSeries(raw, function(i) return DATA.days[i] and DATA.days[i] >= cutoff end)
+			local shown = function(i) return DATA.days[i] and DATA.days[i] >= cutoff end
+			-- Data without seriesFields has the median only.
+			local part = seriesPart(raw, DATA.seriesFields and seriesIndex[field] or field == "median" and 1 or 0)
+			values = part and part ~= "" and parseSeries(part, shown) or {}
+			n = #DATA.days
+			if field == "sold" and DATA.daySales then
+				-- On a day with sales estimates, no value means that none sold.
+				for i = 1, n do
+					if DATA.daySales[i] and shown(i) and not values[i] then values[i] = 0 end
+				end
+			end
 		end
 		entry = { values = values, n = n, labels = perScan and scanLabels or DATA.days, perScan = perScan }
 		seriesCache[key] = entry
 	end
 	return entry
 end
+
+-- An item's statistics in a house (default: the active one), by the names in
+-- DATA.statFields: "days", "quantity", "median.p25", "low.median",
+-- "market.soldPerDay", "market.signal" and so on (collector/build-lua.mjs).
+-- Fields without a value are nil. Nil if the item has none, or if the oldest
+-- day of the data is past the cutoff: unlike a series, a statistic cannot
+-- leave out the days that may no longer be shown.
+local function getStats(itemId, house)
+	house = house or houseKey
+	local data = DATA and house and DATA.houses[house]
+	local raw = data and data.stats and data.stats[itemId]
+	if not raw or not DATA.statFields or DATA.days[1] < cutoffDay() then return nil end
+	local key = "stats:" .. tostring(house) .. ":" .. itemId
+	local stats = seriesCache[key]
+	if not stats then
+		stats = {}
+		local n = 0
+		for field in (raw .. ","):gmatch("([^,]*),") do
+			n = n + 1
+			local name = DATA.statFields[n]
+			if name and field ~= "" then stats[name] = tonumber(field) or field end
+		end
+		seriesCache[key] = stats
+	end
+	return stats
+end
+
+-- For the other files. house is a key of DATA.houses, default the active one.
+ns.prices = {
+	-- { values, n, labels }: one value per day, see getSeries.
+	series = function(itemId, field, house) return getSeries(itemId, false, field, house) end,
+	stats = getStats,
+	-- { label, text } of a "market.signal" value.
+	signal = function(key) return DATA and DATA.signals and key and DATA.signals[key] or nil end,
+	-- The time of the newest scan in the data, in seconds since the epoch.
+	lastScan = function() return DATA and (DATA.lastScan or DATA.generated) or nil end,
+	-- The days of the series, "YYYY-MM-DD", oldest first.
+	days = function() return DATA and DATA.days or {} end,
+	-- One median per scan with entry.labels, or nil: a development build has them.
+	scans = function(itemId, house) return DATA and DATA.scanTimes and getSeries(itemId, true, nil, house) or nil end,
+	hasScans = function() return DATA ~= nil and DATA.scanTimes ~= nil end,
+	-- Whether the addon has price data at all.
+	loaded = function() return DATA ~= nil and DATA.houses ~= nil and houseKey ~= nil end,
+}
+
+-- The English names of the listed items (DATA.names), for the search: the
+-- client only knows the names of items it has loaded. Nil in data without
+-- names, and once every day of the data is past the cutoff.
+local function itemNames()
+	if not DATA or not DATA.names or DATA.days[#DATA.days] < cutoffDay() then return nil end
+	return DATA.names
+end
+
+local searchIndex     -- { { itemId, name in lower case }, ... } by name, made at the first search
+
+-- Whether term starts a word of name.
+local function startsWord(name, term)
+	local from = 1
+	while true do
+		local at = name:find(term, from, true)
+		if not at then return false end
+		if at == 1 or not name:find("^[%w']", at - 1) then return true end
+		from = at + 1
+	end
+end
+
+-- The items whose name has every word of text in it, anywhere and in any
+-- order, as the search of the website: up to limit item ids, and the number
+-- of items that match. First the names that start with the text, then those
+-- in which every word of it starts a word, then the rest, each by name. A
+-- number is also the id of an item, which then comes first.
+local function searchItems(text, limit)
+	local names = itemNames()
+	local query = strtrim(text or ""):lower()
+	if not names or query == "" then return {}, 0 end
+	if not searchIndex then
+		searchIndex = {}
+		for itemId, name in pairs(names) do
+			searchIndex[#searchIndex + 1] = { itemId, name:lower() }
+		end
+		table.sort(searchIndex, function(a, b)
+			if a[2] ~= b[2] then return a[2] < b[2] end
+			return a[1] < b[1]
+		end)
+	end
+	local terms = {}
+	for term in query:gmatch("%S+") do
+		terms[#terms + 1] = term
+	end
+	query = table.concat(terms, " ")
+
+	local byId = query:match("^%d+$") and names[tonumber(query)] and tonumber(query) or nil
+	local ranks = { {}, {}, {} }
+	local count = byId and 1 or 0
+	for _, entry in ipairs(searchIndex) do
+		local name = entry[2]
+		local found = entry[1] ~= byId
+		for i = 1, found and #terms or 0 do
+			if not name:find(terms[i], 1, true) then
+				found = false
+				break
+			end
+		end
+		if found then
+			count = count + 1
+			local rank = name:sub(1, #query) == query and 1 or 2
+			for i = 1, rank == 2 and #terms or 0 do
+				if not startsWord(name, terms[i]) then
+					rank = 3
+					break
+				end
+			end
+			if #ranks[rank] < limit then ranks[rank][#ranks[rank] + 1] = entry[1] end
+		end
+	end
+	local results = { byId }
+	for _, list in ipairs(ranks) do
+		for _, itemId in ipairs(list) do
+			if #results < limit then results[#results + 1] = itemId end
+		end
+	end
+	return results, count
+end
+
+-- For the other files: what the data tells of an item besides its prices.
+ns.items = {
+	-- The English name, or nil.
+	name = function(itemId)
+		local names = itemNames()
+		return names and names[itemId] or nil
+	end,
+	-- The quality as the game numbers it (1 is Common), or nil without a name.
+	quality = function(itemId)
+		local names = itemNames()
+		if not names or not names[itemId] then return nil end
+		return DATA.qualities and DATA.qualities[itemId] or 1
+	end,
+	search = searchItems,
+	-- Whether the data has names to search.
+	searchable = function() return itemNames() ~= nil end,
+}
 
 local function average(entry, fromIndex)
 	local sum, count = 0, 0
@@ -279,12 +444,11 @@ local function graphsPerScan()
 	return DATA.scanTimes ~= nil and db.graphPerDay ~= true
 end
 
--- The series to draw for an item: per scan if that is chosen and the item has
--- visible scans, else per day.
-local function graphSeries(itemId)
-	local entry = graphsPerScan() and getSeries(itemId, true)
-	if entry and latest(entry) then return entry end
-	return getSeries(itemId)
+-- The chart of an item in the views of the auction house window: one price
+-- per scan if that is chosen and the item has visible scans, else the days.
+local function viewSpec(itemId)
+	local scans = graphsPerScan() and getSeries(itemId, true)
+	return ns.chart.itemSpec(itemId, nil, scans and latest(scans) and "scans" or nil)
 end
 
 -- A button that switches the charts between scans and days. Nil if the data
@@ -299,192 +463,17 @@ local function createModeButton(parent, redraw)
 	return button
 end
 
-local function setModeText(button, entry)
-	if button then button:SetText(entry.perScan and "Per scan" or "Per day") end
+local function setModeText(button, spec)
+	if button then button:SetText(spec.perScan and "Per scan" or "Per day") end
 end
 
--- A line chart of an item's prices in a view. The price axis runs from the
--- lowest to the highest price of the series, both named at its left. A column
--- over each day or scan shows its date and price on mouseover.
-local AXIS_GAP = 4
-local PLOT_INSET = 6      -- room above the highest and below the lowest price
-local LINE_COLOR = { 0.9, 0.76, 0.3 }
-
-local function textWidth(fontString)
-	return tonumber((fontString:GetStringWidth())) or 40
-end
-
-local function onPointEnter(hit)
-	local chart = hit.chart
-	GameTooltip:SetOwner(hit, "ANCHOR_TOP")
-	GameTooltip:AddLine(hit.day)
-	GameTooltip:AddLine(hit.value and formatMoney(hit.value) or "No data", 1, 1, 1)
-	GameTooltip:Show()
-	chart.cursor:ClearAllPoints()
-	chart.cursor:SetPoint("BOTTOM", hit, "BOTTOM")
-	chart.cursor:SetSize(1, chart.height)
-	chart.cursor:Show()
-	if hit.value then
-		chart.marker:ClearAllPoints()
-		chart.marker:SetPoint("CENTER", chart.parent, "BOTTOMLEFT", hit.x, hit.y)
-		chart.marker:Show()
-	end
-end
-
-local function onPointLeave(hit)
-	GameTooltip_Hide()
-	hit.chart.cursor:Hide()
-	hit.chart.marker:Hide()
-end
-
-local function createChart(parent)
-	local chart = { parent = parent, hits = {}, lines = {}, dots = {}, grid = {} }
-	chart.back = parent:CreateTexture(nil, "BORDER")
-	chart.back:SetColorTexture(1, 1, 1, 0.04)
-	for i = 1, 2 do
-		chart.grid[i] = parent:CreateTexture(nil, "BORDER")
-		chart.grid[i]:SetColorTexture(1, 1, 1, 0.1)
-	end
-	chart.high = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	chart.low = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	chart.cursor = parent:CreateTexture(nil, "ARTWORK")
-	chart.cursor:SetColorTexture(1, 1, 1, 0.25)
-	chart.cursor:Hide()
-	chart.marker = parent:CreateTexture(nil, "OVERLAY")
-	chart.marker:SetColorTexture(1, 1, 1, 1)
-	chart.marker:SetSize(5, 5)
-	chart.marker:Hide()
-	return chart
-end
-
-local function hidePool(pool, from)
-	for i = from, #pool do
-		pool[i]:Hide()
-	end
-end
-
-local function hideChart(chart)
-	hidePool(chart.hits, 1)
-	hidePool(chart.lines, 1)
-	hidePool(chart.dots, 1)
-	hidePool(chart.grid, 1)
-	chart.back:Hide()
-	chart.cursor:Hide()
-	chart.marker:Hide()
-	chart.high:SetText("")
-	chart.low:SetText("")
-end
-
--- Draws entry in the rectangle at left, bottom of the chart's parent. Returns
--- the left edge of the plot, which is to the right of the axis texts.
-local function drawChart(chart, entry, left, bottom, width, height)
-	local parent = chart.parent
-	local low, high
-	for i = 1, entry.n do
-		local value = entry.values[i]
-		if value then
-			low = math.min(low or value, value)
-			high = math.max(high or value, value)
-		end
-	end
-	if not low then
-		hideChart(chart)
-		return left
-	end
-
-	chart.high:SetText(shortMoney(high))
-	chart.low:SetText(high > low and shortMoney(low) or "")
-	local gutter = math.max(textWidth(chart.high), textWidth(chart.low)) + AXIS_GAP
-	left, width = left + gutter, math.max(width - gutter, 10)
-	chart.height = height
-
-	local span = height - 2 * PLOT_INSET
-	local function yOf(value)
-		if high == low then return bottom + height / 2 end
-		return bottom + PLOT_INSET + span * (value - low) / (high - low)
-	end
-	chart.back:ClearAllPoints()
-	chart.back:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", left, bottom)
-	chart.back:SetSize(width, height)
-	chart.back:Show()
-	local edges = { { chart.high, high }, { chart.low, low } }
-	for i, edge in ipairs(edges) do
-		local y = yOf(edge[2])
-		edge[1]:ClearAllPoints()
-		edge[1]:SetPoint("RIGHT", parent, "BOTTOMLEFT", left - AXIS_GAP, y)
-		chart.grid[i]:ClearAllPoints()
-		chart.grid[i]:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", left, y)
-		chart.grid[i]:SetSize(width, 1)
-		chart.grid[i]:SetShown(i == 1 or high > low)
-	end
-
-	local slot = width / entry.n
-	local lines, dots = 0, 0
-	local previousX, previousY
-	for i = 1, entry.n do
-		local hit = chart.hits[i]
-		if not hit then
-			hit = CreateFrame("Frame", nil, parent)
-			hit.chart = chart
-			hit:EnableMouse(true)
-			hit:SetScript("OnEnter", onPointEnter)
-			hit:SetScript("OnLeave", onPointLeave)
-			chart.hits[i] = hit
-		end
-		local value = entry.values[i]
-		local x = left + (i - 0.5) * slot
-		local y = value and yOf(value)
-		hit.day, hit.value, hit.x, hit.y = entry.labels[i], value, x, y
-		hit:ClearAllPoints()
-		hit:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", left + (i - 1) * slot, bottom)
-		hit:SetSize(math.max(slot, 1), height)
-		hit:Show()
-
-		if value and previousX and parent.CreateLine then
-			lines = lines + 1
-			local line = chart.lines[lines]
-			if not line then
-				line = parent:CreateLine(nil, "ARTWORK")
-				line:SetThickness(1.5)
-				line:SetColorTexture(LINE_COLOR[1], LINE_COLOR[2], LINE_COLOR[3], 1)
-				chart.lines[lines] = line
-			end
-			line:SetStartPoint("BOTTOMLEFT", parent, previousX, previousY)
-			line:SetEndPoint("BOTTOMLEFT", parent, x, y)
-			line:Show()
-		elseif value and (not parent.CreateLine or not entry.values[i + 1]) then
-			-- A price with no price next to it, which no line passes through.
-			dots = dots + 1
-			local dot = chart.dots[dots]
-			if not dot then
-				dot = parent:CreateTexture(nil, "ARTWORK")
-				dot:SetColorTexture(LINE_COLOR[1], LINE_COLOR[2], LINE_COLOR[3], 1)
-				dot:SetSize(3, 3)
-				chart.dots[dots] = dot
-			end
-			dot:ClearAllPoints()
-			dot:SetPoint("CENTER", parent, "BOTTOMLEFT", x, y)
-			dot:Show()
-		end
-		previousX, previousY = value and x, y
-	end
-	hidePool(chart.hits, entry.n + 1)
-	hidePool(chart.lines, lines + 1)
-	hidePool(chart.dots, dots + 1)
-	chart.cursor:Hide()
-	chart.marker:Hide()
-	return left
-end
-
--- An item view: the item's name, the lines of the tooltip and the chart. It
--- lays itself out for the size it is given, so the same view serves the window
--- of /ledger <item> and of the key binding, the places inside the auction
--- house window and the frame beside it.
+-- An item view: the item's name, the lines of the tooltip and the chart
+-- (Chart.lua). It lays itself out for the size it is given, so the same view
+-- serves the places inside the auction house window and the frame beside it.
 local VIEW_PADDING = 8
 local ROW_HEIGHT, STACKED_ROW_HEIGHT = 15, 28
 local STACKED_BELOW = 230     -- inner width under which a line's price goes below its label
-local MIN_PLOT_HEIGHT = 40
-local DATES_HEIGHT = 14
+local MIN_PLOT_HEIGHT = 60
 local BUTTON_HEIGHT = 22
 
 local drawView
@@ -510,9 +499,7 @@ local function createView(parent, name)
 	v.empty = v:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	v.empty:SetPoint("CENTER")
 	v.empty:SetText("No price history for this item.")
-	v.firstLabel = v:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	v.lastLabel = v:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	v.chart = createChart(v)
+	v.chart = ns.chart.create(v)
 	v.mode = createModeButton(v, function() drawView(v, v.itemId) end)
 	return v
 end
@@ -562,10 +549,9 @@ drawView = function(v, itemId)
 	local lines = daily and summaryLines(daily, itemId)
 	local stacked = inner < STACKED_BELOW
 	local rowHeight = stacked and STACKED_ROW_HEIGHT or ROW_HEIGHT
-	-- The mode button is between the dates below the chart, or above the chart
-	-- in a view too narrow for that.
+	-- The mode button is below the chart, or above it in a narrow view.
 	local buttonAbove = v.mode and stacked and BUTTON_HEIGHT + 4 or 0
-	local below = (v.mode and not stacked) and BUTTON_HEIGHT or DATES_HEIGHT
+	local below = (v.mode and not stacked) and BUTTON_HEIGHT or 0
 	-- As many lines as leave room for the chart.
 	local shown = 0
 	if lines and v.header then
@@ -595,16 +581,12 @@ drawView = function(v, itemId)
 		v.compact:SetText("")
 	end
 
-	v.empty:SetShown(not lines)
-	if v.mode then v.mode:SetShown(lines ~= nil) end
-	if not lines then
-		hideChart(v.chart)
-		v.firstLabel:SetText("")
-		v.lastLabel:SetText("")
-		return
-	end
+	local spec = lines and viewSpec(itemId)
+	v.empty:SetShown(not spec)
+	v.chart:SetShown(spec ~= nil)
+	if v.mode then v.mode:SetShown(spec ~= nil) end
+	if not spec then return end
 
-	local entry = graphSeries(itemId)
 	if v.mode then
 		v.mode:ClearAllPoints()
 		if stacked then
@@ -612,53 +594,12 @@ drawView = function(v, itemId)
 		else
 			v.mode:SetPoint("BOTTOM", 0, pad - 3)
 		end
-		setModeText(v.mode, entry)
+		setModeText(v.mode, spec)
 	end
 	local bottom = pad + below
-	local plotLeft = drawChart(v.chart, entry, pad, bottom, inner, math.max(v.height + y - buttonAbove - bottom, 10))
-	-- The dates are under the ends of the plot, or of the view if it is narrow.
-	local datesY = pad + (below - DATES_HEIGHT) / 2
-	v.firstLabel:ClearAllPoints()
-	v.firstLabel:SetPoint("BOTTOMLEFT", stacked and pad or plotLeft, datesY)
-	v.firstLabel:SetText(entry.labels[1])
-	v.lastLabel:ClearAllPoints()
-	v.lastLabel:SetPoint("BOTTOMRIGHT", -pad, datesY)
-	v.lastLabel:SetText(entry.labels[entry.n])
-end
-
--- The window with an item's view, for /ledger <item> and the key binding. It
--- opens anywhere, not only at an auctioneer.
-local WINDOW_HEIGHT = 330
-local window
-
-local function createWindow()
-	local f = CreateFrame("Frame", "AuctionLedgerGraph", UIParent, "BasicFrameTemplateWithInset")
-	f:SetSize(GRAPH_WIDTH + 40, WINDOW_HEIGHT)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("DIALOG")
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	table.insert(UISpecialFrames, "AuctionLedgerGraph")
-
-	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	f.title:SetPoint("TOP", 0, -5)
-	f.title:SetText("Auction Ledger")
-	f.source = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	f.source:SetPoint("BOTTOM", 0, 12)
-	f.source:SetText(SOURCE_TEXT)
-	f.view = createView(f)
-	f.view:SetPoint("TOPLEFT", 12, -28)
-	sizeView(f.view, GRAPH_WIDTH + 16, WINDOW_HEIGHT - 28 - 30, true)
-	return f
-end
-
-local function showItem(itemId)
-	window = window or createWindow()
-	drawView(window.view, itemId)
-	window:Show()
+	v.chart:ClearAllPoints()
+	v.chart:SetPoint("BOTTOMLEFT", pad, bottom)
+	ns.chart.draw(v.chart, spec, inner, math.max(v.height + y - buttonAbove - bottom, 10))
 end
 
 -- The item a tooltip shows, or nil.
@@ -677,9 +618,10 @@ local function tooltipItem(tooltip)
 	return tooltipItems[tooltip]
 end
 
--- The key binding (Bindings.xml): shows the window for the item under the
--- mouse, which is the item of the tooltip, or else for the item link last
--- opened from the chat. Pressed again for the same item, it closes the window.
+-- The key binding (Bindings.xml): shows the Ledger window (Window.lua) for the
+-- item under the mouse, which is the item of the tooltip, or else for the item
+-- link last opened from the chat. Pressed again for the same item, it closes
+-- the window.
 function AuctionLedger_ShowHoveredItem()
 	if not DATA or not DATA.houses then
 		say("This build contains no price data.")
@@ -690,11 +632,11 @@ function AuctionLedger_ShowHoveredItem()
 		say("Point at an item and press the key again.")
 		return
 	end
-	if window and window:IsShown() and window.view.itemId == itemId then
-		window:Hide()
+	if ns.window.shownItem() == itemId then
+		ns.window.hide()
 		return
 	end
-	showItem(itemId)
+	ns.window.showItem(itemId)
 end
 BINDING_NAME_AUCTIONLEDGER_ITEM = "Price history of the item under the mouse"
 
@@ -994,9 +936,37 @@ local function dataText()
 	return text
 end
 
--- For the settings: the house in use and ways to change it.
+-- For the settings and the Ledger window: the house in use and ways to change it.
 ns.house = {
 	dataText = dataText,
+	-- The key of the active house in the price data.
+	key = function() return houseKey end,
+	-- The houses to compare the active one with, as { key, label } in the
+	-- order Alliance, Horde, Blackwater, and what they share: the houses of
+	-- the active house's ruleset ("Normal"), or the groups over all rulesets.
+	columns = function()
+		local ids, rules
+		for name, list in pairs(RULESET_HOUSES) do
+			for _, id in ipairs(list) do
+				if id == houseKey then ids, rules = list, name end
+			end
+		end
+		local columns = {}
+		for i, faction in ipairs(HOUSE_FACTIONS) do
+			local key = ids and ids[i]
+			if not ids then
+				for candidate in pairs(DATA.houses) do
+					if type(candidate) == "string" and candidate:lower():find("group:" .. faction:lower(), 1, true) == 1 then
+						key = candidate
+					end
+				end
+			end
+			if key and DATA.houses[key] then
+				columns[#columns + 1] = { key = key, label = faction }
+			end
+		end
+		return columns, rules or "all rulesets"
+	end,
 	-- Nil without price data.
 	name = function()
 		return DATA and DATA.houses and houseKey and DATA.houses[houseKey].name
@@ -1069,13 +1039,22 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	end
 	local itemId = tonumber(msg:match("item:(%d+)") or msg:match("^(%d+)$"))
 	if itemId then
-		showItem(itemId)
+		ns.window.showItem(itemId)
 		return
 	end
+	if msg == "" then
+		ns.window.toggle()
+		return
+	end
+	if cmd:lower() ~= "help" and ns.items.searchable() then
+		ns.window.search(msg)
+		return
+	end
+	-- /ledger help, and without item names anything else that is not a command.
 	say("%s House: %s.", dataText(), DATA.houses[houseKey].name)
-	say("/ledger <item link or id> shows an item's price history, as does the key set in the settings with the mouse on an item.")
+	say("/ledger opens the Ledger window. /ledger <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
 	say("/ledger house lists auction houses. /ledger ah turns the price history in the auction house window on or off.")
-	say("/ledger trades shows what you bought and sold, /ledger settings the settings. Both are in the Ledger tab of the auction house window.")
+	say("/ledger trades shows what you bought and sold, /ledger settings the settings. Both are also in the Ledger tab of the auction house window.")
 	say("/ledger vendor marks auctions near the vendor price.")
 	say(SOURCE_TEXT)
 end
@@ -1105,6 +1084,9 @@ events:SetScript("OnEvent", function(_, event)
 	end
 	for i, seconds in ipairs(DATA.scanTimes or {}) do
 		scanLabels[i] = date("%d %b %H:%M", seconds)
+	end
+	for i, name in ipairs(DATA.seriesFields or {}) do
+		seriesIndex[name] = i
 	end
 	nameHouses()
 	chooseHouse()

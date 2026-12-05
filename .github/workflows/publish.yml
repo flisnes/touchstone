@@ -90,9 +90,23 @@ jobs:
           commit=$(git commit-tree "$tree" -m "Daily aggregates as of $(date -u +%F)")
           git push --force origin "${commit}:refs/heads/data"
 
+      # Item names and icons are fetched on every run and not stored. Without
+      # them the site shows item ids and the addon's search has no names, so a
+      # failed fetch stops neither the release nor the deploy, and the step
+      # runs even if an earlier one failed, for the website.
+      # Tooltips are fetched for the items listed in the data worktree and the
+      # items recipes refer to: about 12,500 requests and 6 minutes.
+      - name: Fetch item names, icons, tooltips and recipes
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+        run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
+
       - name: Generate addon data
         id: lua
-        run: node collector/build-lua.mjs --region "$ADDON_REGION" --data data --out addon/AuctionLedger/Data.lua
+        run: node collector/build-lua.mjs --region "$ADDON_REGION" --data data --names out/catalog.json.gz --out addon/AuctionLedger/Data.lua
 
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
@@ -120,18 +134,6 @@ jobs:
 
       # The website steps run even if the addon steps failed: each deploy
       # replaces the whole site, which is what drops days that left the window.
-      # Item names and icons are fetched on every run and not stored. Without
-      # them the site shows item ids, so a failed fetch does not stop the deploy.
-      # Tooltips are fetched for the items listed in the data worktree and the
-      # items recipes refer to: about 12,500 requests and 6 minutes.
-      - name: Fetch item names, icons, tooltips and recipes
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        env:
-          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
-          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
-        run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
-
       - name: Build website
         if: ${{ !cancelled() }}
         run: node collector/build-site.mjs --data data --catalog out/catalog.json.gz --out _site

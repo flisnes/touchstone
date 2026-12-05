@@ -12,10 +12,13 @@ one value per scan for the last days.
    days not published yet from the private data repository, and aggregates
    those.
 3. Downloads the scans of the last -ScanDays days and reduces each to a
-   snapshot in snapshots\<region> (collectoreduce-scans.mjs), from which
+   snapshot in snapshots\<region> (collector\reduce-scans.mjs), from which
    the addon gets one value per scan. A scan is downloaded once: about 10 MB
    each for EU or US, 24 per day.
-4. Writes addon\AuctionLedger\Data.lua (git-ignored).
+4. Downloads the item names of the website (its items.json), for the addon's
+   search. Without a website, or when the download fails, the search has the
+   names of the last download, or none.
+5. Writes addon\AuctionLedger\Data.lua (git-ignored).
 
 Run it again to pick up new scans, then /reload in game. Needs git, Node 22 or
 later and gh with access to the data repository. Local scans are deleted once
@@ -165,11 +168,26 @@ try {
     Update-Snapshots
     Write-Host "Scans: $($needed.Count) kept for the daily aggregates, $($missing.Count) downloaded, $removed deleted"
 
-    # 2c and 4. --force rebuilds every day that has local scans, so a day
+    # 2c and 5. --force rebuilds every day that has local scans, so a day
     # aggregated while incomplete is replaced.
     node collector/aggregate.mjs --region $Region --scans $scanDir --data data --force --include-today
     Assert-ExitCode 'aggregate.mjs'
-    $scanArgs = @('--scan-days', $ScanDays, '--snapshots', 'snapshots')
+    # 4. The website's item list. Not fatal: the addon also finds items by id.
+    $namesFile = Join-Path $root "out\items-$Region.json"
+    New-Item -ItemType Directory -Force (Split-Path $namesFile) | Out-Null
+    $site = gh api "repos/$Repo/pages" --jq .html_url
+    if ($LASTEXITCODE -eq 0 -and $site) {
+        try {
+            Invoke-WebRequest "$($site.TrimEnd('/'))/data/$Region/items.json" -OutFile "$namesFile.part" -UseBasicParsing
+            Move-Item "$namesFile.part" $namesFile -Force
+        } catch {
+            Write-Warning "Item names not downloaded: $($_.Exception.Message)"
+        }
+    } else {
+        Write-Warning "No website found for $Repo, so no item names were downloaded."
+    }
+
+    $scanArgs = @('--scan-days', $ScanDays, '--snapshots', 'snapshots', '--names', $namesFile)
     if ($ScanHouses.Count -gt 0) { $scanArgs += '--scan-houses', ($ScanHouses -join ',') }
     node collector/build-lua.mjs --region $Region --data data --include-today @scanArgs
     Assert-ExitCode 'build-lua.mjs'

@@ -1,5 +1,6 @@
 // Item names, quality, class and icons from the item and media search
-// endpoints, and tooltip data from the item endpoint, for the website. The catalog is fetched again on every run and
+// endpoints, and tooltip data from the item endpoint, for the website and the
+// names in the addon's search. The catalog is fetched again on every run and
 // never stored, so names fall under the same 30-day limit as prices without a
 // cache to expire.
 //
@@ -8,12 +9,16 @@
 //
 // Search returns at most 1000 results per query and ignores _page beyond
 // that, so it pages by id range: each query starts after the last id seen.
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { mapLimit } from './bnet.mjs';
 
 // Locales kept per item: English, plus the local names for KR and TW.
 export const LOCALES = ['en_US', 'ko_KR', 'zh_TW'];
 // Namespaces in priority order.
 export const NAMESPACES = ['static', 'static-classic1x'];
+// Item qualities in the order of the game's numbers: Poor is 0, Common 1.
+export const QUALITIES = ['POOR', 'COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY', 'ARTIFACT', 'HEIRLOOM'];
 const PAGE_SIZE = 1000;
 // Upper bound for the id range; search rejects an open-ended range ("[1,]").
 const MAX_ID = 2 ** 31 - 1;
@@ -93,6 +98,26 @@ export function buildCatalog(sources) {
     }
   }
   return { iconBase, classes, items: out };
+}
+
+// English item names and qualities for the addon's search (build-lua.mjs),
+// from the file fetch-catalog.mjs writes (.json.gz) or from the website's
+// items.json (build-site.mjs), which a development build downloads. Returns a
+// Map of item id to { name, quality }: quality as the game numbers it, or null.
+export function readItemNames(path) {
+  const raw = readFileSync(path);
+  const data = JSON.parse(path.endsWith('.gz') ? gunzipSync(raw) : raw);
+  const names = new Map();
+  const add = (id, name, quality) => {
+    const index = QUALITIES.indexOf(quality);
+    if (name) names.set(Number(id), { name, quality: index < 0 ? null : index });
+  };
+  if (Array.isArray(data)) {
+    for (const [id, name, , quality] of data) add(id, name, quality);
+  } else {
+    for (const [id, item] of Object.entries(data.items ?? {})) add(id, item.name?.en_US, item.quality);
+  }
+  return names;
 }
 
 // Search results hold every locale ({ en_US: ... }); item endpoints hold one string.

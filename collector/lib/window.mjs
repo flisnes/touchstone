@@ -17,12 +17,14 @@ import { median } from './stats.mjs';
 // there.
 export const SERIES = ['median', 'low', 'qty', 'min', 'sold', 'sale'];
 
-// Returns { houses, daysFound, days }. houses maps a key (house id, or
+// Returns { houses, daysFound, days, lastScan }. houses maps a key (house id, or
 // "group:<name>") to { id, name, items }, where id is null for groups and
 // items maps an item id to { median, low, qty, min, sold, sale }, each an
 // array with one value per date (null for days without listings). days has,
 // per date, scans: the number of scans (null for a missing day), and sales:
-// whether the day has sales estimates, as lib/market.mjs expects.
+// whether the day has sales estimates, as lib/market.mjs expects. lastScan
+// is the time of the last scan of the newest day found, in seconds since the
+// epoch, or null if its aggregate was written before that field existed.
 export function loadWindow(dir, dates) {
   const houses = new Map();
   const getHouse = (key, id, name) => {
@@ -40,6 +42,7 @@ export function loadWindow(dir, dates) {
   };
 
   let daysFound = 0;
+  let lastScan = null;
   const days = { scans: dates.map(() => null), sales: dates.map(() => false) };
   dates.forEach((date, dayIndex) => {
     const file = join(dir, `${date}.json.gz`);
@@ -47,6 +50,7 @@ export function loadWindow(dir, dates) {
     daysFound++;
     const day = JSON.parse(gunzipSync(readFileSync(file)));
     days.scans[dayIndex] = day.scans ?? null;
+    lastScan = day.lastScan ?? null;
     const groups = new Map();
     for (const [houseId, src] of Object.entries(day.houses)) {
       const entries = Object.entries(src.items);
@@ -77,7 +81,7 @@ export function loadWindow(dir, dates) {
       if (item.median.every((v) => v == null)) house.items.delete(itemId);
     }
   }
-  return { houses, daysFound, days };
+  return { houses, daysFound, days, lastScan };
 }
 
 // Ids of every item listed in any house on any of the dates.

@@ -1,13 +1,33 @@
 // Generates the addon's Data.lua from the daily aggregates inside the
-// retention window (see lib/retention.mjs). Each item is stored as a
-// comma-separated string of daily medians in copper (empty for days without
-// listings), which the addon parses on first use.
+// retention window (see lib/retention.mjs).
+//
+// Each item of a house is one string with the daily series named in
+// AuctionLedger_Data.seriesFields, separated by ";": the daily median, the
+// typical lowest listing, the estimated units sold and the sale price
+// (lib/window.mjs). A series is comma-separated, in copper or units, with an
+// empty field for a day without a value; a series without any value is empty,
+// and empty series at the end are left out. daySales tells which days have
+// sales estimates: on those, an item without a sold value sold nothing.
 //
 // Each house also has a stats table with one comma-separated string per item,
 // field names in AuctionLedger_Data.statFields: the days with listings, the
-// median daily quantity, then lib/window-stats.mjs statistics for the daily
-// median ("median.*") and the daily typical lowest listing ("low.*"). Items
-// with fewer than MIN_DAYS days have no stats entry.
+// median daily quantity, lib/window-stats.mjs statistics for the daily median
+// ("median.*") and the daily typical lowest listing ("low.*"), which are
+// empty for items with fewer than MIN_DAYS days, and the market metrics of
+// lib/market.mjs ("market.*"), rounded as on the website. "market.signal" is
+// a key of AuctionLedger_Data.signals, which has the label and the text of
+// each signal. Items without statistics and metrics have no stats entry. The
+// addon looks every field up by name, so it does no statistics of its own.
+//
+// lastScan is the time of the newest scan in the data, in seconds since the
+// epoch.
+//
+// With --names (the file fetch-catalog.mjs writes, or the website's
+// items.json) the data has the English name of every listed item in
+// AuctionLedger_Data.names, for the addon's search: the game client only
+// knows the names of items it has loaded. AuctionLedger_Data.qualities has
+// the quality of the items that are not Common (0 Poor, 2 Uncommon, 3 Rare
+// and so on). Without the file, or for an item it lacks, there is no name.
 //
 // Houses are labelled with their id, since names are not unique, and groups
 // (lib/window.mjs) with "(all)".
@@ -18,11 +38,13 @@
 // seconds since the epoch, and each house has a scans table with one string
 // of scan medians per item. Groups have none, and --scan-houses limits them
 // to the listed house ids: the scans are most of the file's size.
-import { appendFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { readItemNames } from './lib/catalog.mjs';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
 import { loadScanSeries, stampAt, stampSeconds } from './lib/snapshots.mjs';
+import { SIGNALS, marketStats, roundMarket } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
 import { loadWindow } from './lib/window.mjs';
 import { MIN_DAYS, SERIES_FIELDS, formatStats, seriesStats } from './lib/window-stats.mjs';
@@ -32,6 +54,8 @@ const { values: args } = parseArgs({
     region: { type: 'string', default: 'eu' },
     data: { type: 'string', default: 'data' },
     out: { type: 'string', default: 'addon/AuctionLedger/Data.lua' },
+    // Item names for the search: fetch-catalog.mjs output or the website's items.json.
+    names: { type: 'string', default: '' },
     // Development builds: append the incomplete current day to the window.
     'include-today': { type: 'boolean', default: false },
     // Development builds: one value per scan for this many days.
@@ -41,12 +65,16 @@ const { values: args } = parseArgs({
   },
 });
 
+// The daily series of an item, in the order of its string.
+const DAILY_SERIES = ['median', 'low', 'sold', 'sale'];
+const MARKET_FIELDS = ['soldPerDay', 'salePrice', 'priceChange', 'salesChange', 'stockDays', 'signal'];
 const STAT_FIELDS = ['days', 'quantity',
-  ...SERIES_FIELDS.map((f) => `median.${f}`), ...SERIES_FIELDS.map((f) => `low.${f}`)];
+  ...SERIES_FIELDS.map((f) => `median.${f}`), ...SERIES_FIELDS.map((f) => `low.${f}`),
+  ...MARKET_FIELDS.map((f) => `market.${f}`)];
 
 const dir = join(args.data, 'daily', args.region);
 const dates = windowDays(new Date(), { includeToday: args['include-today'] });
-const { houses, daysFound } = loadWindow(dir, dates);
+const { houses, daysFound, days, lastScan: lastDailyScan } = loadWindow(dir, dates);
 
 if (daysFound === 0) {
   console.log(`No daily aggregates in ${dir} between ${dates[0]} and ${dates.at(-1)}. Nothing to build.`);
@@ -65,15 +93,27 @@ const scans = scanDays > 0
   ? loadScanSeries(join(args.snapshots, args.region), stampAt(new Date(Date.now() - scanDays * 86400e3)))
   : { stamps: [], houses: new Map() };
 
+// An aggregate written before it recorded its last scan: the end of its day,
+// which with hourly scans is at most an hour after that scan.
+const newestDay = dates[days.scans.findLastIndex((n) => n != null)];
+const lastScan = Math.max(lastDailyScan ?? Date.parse(`${newestDay}T24:00:00Z`) / 1000,
+  ...scans.stamps.slice(-1).map(stampSeconds));
+
 const lines = [
   '-- Generated by collector/build-lua.mjs. Do not edit.',
   '-- Source: Blizzard Entertainment (Battle.net Game Data API).',
   'AuctionLedger_Data = {',
   `  region = ${luaString(args.region)},`,
   `  generated = ${Math.floor(Date.now() / 1000)},`,
+  `  lastScan = ${lastScan},`,
   `  maxAgeDays = ${RETENTION_DAYS},`,
   `  days = { ${dates.map(luaString).join(', ')} },`,
+  `  daySales = { ${days.sales.join(', ')} },`,
+  `  seriesFields = { ${DAILY_SERIES.map(luaString).join(', ')} },`,
   `  statFields = { ${STAT_FIELDS.map(luaString).join(', ')} },`,
+  '  signals = {',
+  ...Object.entries(SIGNALS).map(([key, s]) => `    [${luaString(key)}] = { label = ${luaString(s.label)}, text = ${luaString(s.text)} },`),
+  '  },',
   ...(scans.stamps.length > 0 ? [`  scanTimes = { ${scans.stamps.map(stampSeconds).join(', ')} },`] : []),
   '  houses = {},',
   '}',
@@ -83,22 +123,27 @@ const lines = [
 let itemCount = 0;
 let statCount = 0;
 let scanHouseCount = 0;
+const listedIds = new Set();
 for (const [key, house] of houses) {
   const luaKey = typeof key === 'number' ? key : luaString(key);
   const items = [...house.items].sort((a, b) => a[0] - b[0]);
   const label = house.id == null ? `${house.name} (all)` : `${house.name} #${house.id}`;
   lines.push(`do local function load() H[${luaKey}] = { name = ${luaString(label)}, items = {`);
   for (const [itemId, series] of items) {
-    lines.push(`[${itemId}]="${series.median.map((v) => v ?? '').join(',')}",`);
+    listedIds.add(itemId);
+    lines.push(`[${itemId}]="${seriesString(series)}",`);
   }
   lines.push('} } end load() end');
 
   lines.push(`do local function load() H[${luaKey}].stats = {`);
   for (const [itemId, series] of items) {
-    const days = series.median.filter((v) => v != null).length;
-    if (days < MIN_DAYS) continue;
+    const listed = series.median.filter((v) => v != null).length;
+    const market = roundMarket(marketStats(series, days));
+    const marketValues = MARKET_FIELDS.map((f) => market[f] ?? '');
+    if (listed < MIN_DAYS && marketValues.every((v) => v === '')) continue;
     const quantity = Math.round(median(series.qty.filter((v) => v != null)));
-    const values = [days, quantity, ...formatStats(seriesStats(series.median)), ...formatStats(seriesStats(series.low))];
+    const values = [listed, quantity, ...formatStats(seriesStats(series.median)), ...formatStats(seriesStats(series.low)),
+      ...marketValues];
     lines.push(`[${itemId}]="${values.join(',')}",`);
     statCount++;
   }
@@ -116,17 +161,42 @@ for (const [key, house] of houses) {
     lines.push('} end load() end');
   }
 }
+
+// Without names the addon finds items by link, by id and by the names the
+// client happens to know, so a missing file does not stop the build.
+const catalog = args.names && existsSync(args.names) ? readItemNames(args.names) : new Map();
+if (args.names && catalog.size === 0) console.log(`No item names in ${args.names}: the addon's search has no names`);
+const named = [...listedIds].filter((id) => catalog.has(id)).sort((a, b) => a - b);
+if (named.length > 0) {
+  lines.push('do local function load() AuctionLedger_Data.names = {');
+  for (const id of named) lines.push(`[${id}]=${luaString(catalog.get(id).name)},`);
+  lines.push('} end load() end');
+  lines.push('do local function load() AuctionLedger_Data.qualities = {');
+  for (const id of named) {
+    const { quality } = catalog.get(id);
+    if (quality != null && quality !== 1) lines.push(`[${id}]=${quality},`);
+  }
+  lines.push('} end load() end');
+}
 writeFileSync(args.out, `${lines.join('\n')}\n`);
 
 const sizeMb = (statSync(args.out).size / 1e6).toFixed(1);
 const summary = `${houses.size} houses, ${daysFound} days between ${dates[0]} and ${dates.at(-1)}, ` +
-  `${itemCount} items, ${statCount} with stats (at least ${MIN_DAYS} days), ` +
+  `${itemCount} items, ${statCount} with stats, ${named.length} of ${listedIds.size} named, last scan ${new Date(lastScan * 1000).toISOString().slice(0, 16)}Z, ` +
   (scans.stamps.length > 0 ? `${scans.stamps.length} scans since ${scans.stamps[0]} for ${scanHouseCount} houses, ` : '') +
   `${sizeMb} MB`;
 console.log(`Wrote ${args.out}: ${summary}`);
 
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'built=true\n');
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Data.lua: ${summary}\n`);
+
+// "median;low;sold;sale", each a comma-separated daily series.
+function seriesString(series) {
+  const parts = DAILY_SERIES.map((name) =>
+    (series[name].every((v) => v == null) ? '' : series[name].map((v) => v ?? '').join(',')));
+  while (parts.length > 1 && parts.at(-1) === '') parts.pop();
+  return parts.join(';');
+}
 
 function luaString(s) {
   return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n')}"`;

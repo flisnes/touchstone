@@ -11,7 +11,7 @@ Public auction house listings for World of Warcraft: Forever: auction id, item i
 - Per item and auction house: the lowest price, the typical lowest price, the median price, the listed quantity, the estimated units sold and their median price for each day, and statistics derived from these over the 29-day window. Sales are estimated from listings that disappear between scans; no data about buyers or sellers is involved.
 - Full scans (every listing, with the fields above) are kept in a private repository for 29 days, to compute the daily aggregates and for development. They are not published.
 - Daily aggregates are kept for 30 days on the `data` branch, in the current addon release and on the website, then deleted.
-- Item names, quality, type, icon ids, tooltip text and profession recipes from the Game Data API are fetched for each website build and published with it. They are not stored elsewhere.
+- Item names, quality, type, icon ids, tooltip text and profession recipes from the Game Data API are fetched for each daily build and published with the website. The names and qualities of the listed items are also in the addon release of that day, for its search. They are not stored elsewhere.
 
 ## Who receives it
 

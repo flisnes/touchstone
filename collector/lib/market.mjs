@@ -121,6 +121,20 @@ export const SIGNALS = {
   },
 };
 
+// The values as the generated data holds them (the website's tables and the
+// addon's Data.lua), so that both show the same numbers. stockDays keeps two
+// decimals because stock often lasts hours, not days.
+export function roundMarket(stats) {
+  return {
+    ...stats,
+    soldPerDay: round(stats.soldPerDay, 1),
+    priceChange: round(stats.priceChange, 3),
+    salesChange: round(stats.salesChange, 3),
+    volatility: round(stats.volatility, 3),
+    stockDays: round(stats.stockDays, 2),
+  };
+}
+
 // Unit price at which half of the units sold; pairs of [price, units].
 export function weightedMedian(pairs) {
   const sorted = pairs.filter(([, q]) => q > 0).sort((a, b) => a[0] - b[0]);
@@ -131,6 +145,10 @@ export function weightedMedian(pairs) {
     if (acc * 2 >= total) return price;
   }
   return null;
+}
+
+function round(value, decimals) {
+  return value == null ? null : Math.round(value * 10 ** decimals) / 10 ** decimals;
 }
 
 function direction(value, flat) {

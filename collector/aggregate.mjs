@@ -1,6 +1,9 @@
 // Combines the scans (lib/scan.mjs) of each completed UTC day into
 // <data>/daily/<region>/<YYYY-MM-DD>.json.gz with, per house and item,
 // [minUnit, medianOfMedians, meanQuantity, samples, medianOfMins, sold, salePrice].
+// The file also has the number of scans and lastScan, the time of the day's
+// last scan in seconds since the epoch, from which the addon tells the age of
+// its prices.
 // Each scan is first reduced to [minUnit, medianUnit, quantity] per item
 // (lib/stats.mjs). medianOfMins is the typical lowest listing, comparable
 // with the lowest buyout of a live scan. sold is the estimated number of
@@ -22,7 +25,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { oldestKeptDay, utcToday } from './lib/retention.mjs';
 import { addSales, compareHouse, houseState, weightedMedian } from './lib/sales.mjs';
 import { FORMAT } from './lib/scan.mjs';
-import { dataVersion, reduceScan } from './lib/snapshots.mjs';
+import { dataVersion, reduceScan, stampSeconds } from './lib/snapshots.mjs';
 import { median } from './lib/stats.mjs';
 
 const { values: args } = parseArgs({
@@ -38,7 +41,7 @@ const { values: args } = parseArgs({
 const today = utcToday();
 const oldest = oldestKeptDay();
 const outDir = join(args.data, 'daily', args.region);
-const scanName = new RegExp(String.raw`^scan-${args.region}-(\d{4})(\d{2})(\d{2})T\d{4}Z\.json\.gz$`);
+const scanName = new RegExp(String.raw`^scan-${args.region}-((\d{4})(\d{2})(\d{2})T\d{4}Z)\.json\.gz$`);
 const files = existsSync(args.scans) ? readdirSync(args.scans, { recursive: true }) : [];
 
 // Every scan up to the last complete day, oldest first: a day's sales start
@@ -47,9 +50,9 @@ const scans = [];
 for (const f of files) {
   const match = scanName.exec(basename(f));
   if (!match) continue;
-  const day = `${match[1]}-${match[2]}-${match[3]}`;
+  const day = `${match[2]}-${match[3]}-${match[4]}`;
   if (day > today || (day === today && !args['include-today'])) continue;
-  scans.push({ day, name: basename(f), path: join(args.scans, f) });
+  scans.push({ day, stamp: match[1], name: basename(f), path: join(args.scans, f) });
 }
 scans.sort((a, b) => a.name.localeCompare(b.name));
 const days = [...new Set(scans.map((s) => s.day))].filter((day) =>
@@ -62,6 +65,7 @@ for (const day of days) {
   const first = scans.findIndex((s) => s.day === day);
   const lead = scans[first - 1]?.day === previousDay(day) ? scans[first - 1] : null;
   const snaps = [];
+  let lastStamp;
   const seen = new Set();
   // House id -> its latest state, and -> Map itemId -> { sold, sales }.
   const states = new Map();
@@ -87,11 +91,14 @@ for (const day of days) {
       }
       states.set(houseId, state);
     }
-    if (entry !== lead) snaps.push(reduceScan(scan));
+    if (entry !== lead) {
+      snaps.push(reduceScan(scan));
+      lastStamp = entry.stamp;
+    }
   }
   if (snaps.length === 0) continue;
   const file = join(outDir, `${day}.json.gz`);
-  writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps, sales))));
+  writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps, sales, stampSeconds(lastStamp)))));
   console.log(`${day}: ${snaps.length} scans${lead ? ` after ${lead.name}` : ''} -> ${file}`);
 }
 
@@ -102,7 +109,7 @@ for (const f of readdirSync(outDir)) {
   }
 }
 
-function aggregateDay(day, snaps, sales) {
+function aggregateDay(day, snaps, sales, lastScan) {
   const collected = {};
   for (const snap of snaps) {
     for (const [houseId, house] of Object.entries(snap.houses)) {
@@ -129,7 +136,7 @@ function aggregateDay(day, snaps, sales) {
     }
     houses[houseId] = { name: house.name, items };
   }
-  return { date: day, region: args.region, scans: snaps.length, houses };
+  return { date: day, region: args.region, scans: snaps.length, lastScan, houses };
 }
 
 function previousDay(day) {

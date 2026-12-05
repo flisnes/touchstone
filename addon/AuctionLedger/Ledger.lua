@@ -1,7 +1,7 @@
 -- The ledger view: the trade log (Trades.lua) with the settings as a fourth
--- view. It is shown as the Ledger tab of the auction house window and in a
--- window of its own (/ledger trades, /ledger settings), which also opens away
--- from an auctioneer.
+-- view. It is shown as the Ledger tab of the auction house window. Away from
+-- an auctioneer, the Ledger window (Window.lua) has the trade log and the
+-- settings as tabs (/ledger trades, /ledger settings).
 --
 -- The tab is added with LibAHTab when another addon has loaded that library
 -- (Auctionator and TradeSkillMaster bundle it), so that the tabs of all addons
@@ -12,7 +12,6 @@
 local _, ns = ...
 
 local db
-local WINDOW_WIDTH, WINDOW_HEIGHT = 660, 406
 local AH_WIDTH, AH_HEIGHT = 800, 538      -- used if the window does not tell its size
 local PADDING = 16
 local MARGIN_STEP = 5
@@ -202,44 +201,9 @@ local function createLedger(f, width, height, top)
 	button:SetScript("OnClick", f.showSettings)
 end
 
--- The window
-
-local window
-
-local function createWindow()
-	local f = CreateFrame("Frame", "AuctionLedgerTrades", UIParent, "BasicFrameTemplateWithInset")
-	f:SetSize(WINDOW_WIDTH, WINDOW_HEIGHT)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("DIALOG")
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	table.insert(UISpecialFrames, "AuctionLedgerTrades")
-	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	f.title:SetPoint("TOP", 0, -5)
-	f.title:SetText(TITLE)
-	createLedger(f, WINDOW_WIDTH, WINDOW_HEIGHT, -30)
-	f:Hide()
-	return f
-end
-
--- Opens the window on the trades or on the settings, or closes it if it
--- already shows that.
-local function toggleWindow(wantSettings)
-	if not db then return end
-	window = window or createWindow()
-	if window:IsShown() and window.settings:IsShown() == wantSettings then
-		window:Hide()
-		return
-	end
-	if wantSettings then window.showSettings() else window.showTrades() end
-	window:Show()
-end
-
-ns.commands.trades = function() toggleWindow(false) end
-ns.commands.settings = function() toggleWindow(true) end
+ns.createSettings = createSettings
+ns.commands.trades = function() ns.window.toggle("trades") end
+ns.commands.settings = function() ns.window.toggle("settings") end
 
 -- The tab of the auction house window
 

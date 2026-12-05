@@ -26,11 +26,10 @@ Preferred pair: robust z-score and percentile rank.
 
 ### Status
 
-The data side is implemented: every metric above is computed for the daily median and the daily typical lowest listing, and shipped in `Data.lua` (see "Price statistics" in the README). Remaining addon work:
+The data side is implemented: every metric above is computed for the daily median and the daily typical lowest listing, and shipped in `Data.lua` (format in `collector/build-lua.mjs`). The addon reads the statistics by name (`ns.prices.stats`), and the Ledger window shows the percent from the usual lowest listing and the rank among the days. Statistics are shown only while the whole window is within 30 days by the player's clock (`DATA.days[1] >= cutoffDay()`): unlike the series, they cannot drop the expired days. Remaining:
 
-- Parse `statFields` into a name-to-index map, and parse each `stats` string on first use, as for the series.
-- Show statistics only while the whole window is within 30 days by the player's clock (`DATA.days[1] >= cutoffDay()`). Unlike the series, the statistics cannot drop the expired days.
-- Handle `mad` or `resMad` equal to 0 (stable prices): use a floor such as 1% of the median.
+- A verdict in the tooltip.
+- The robust z-score. Handle `mad` or `resMad` equal to 0 (stable prices): use a floor such as 1% of the median.
 - Size: the statistics add about 9 MB unpacked to roughly 11 MB of series (29 days, all houses). Drop the fields that turn out not to be useful.
 
 ### Pitfalls
@@ -90,7 +89,9 @@ Measured on the EU scans of 2026-11-30 to 2026-12-02 (37 scans, 540 scan pairs o
 
 Status: the tracking is in the collector (`collector/lib/sales.mjs`, run by `aggregate.mjs`) with one refinement: a loss priced above an identical auction that stayed in both scans counts as a cancel, for item auctions too (identical: same item, bonus lists and modifiers). The daily aggregates hold the units sold and the median sale price per item and house, and the website shows them with the trends and signals of `collector/lib/market.mjs`. On 2026-12-04, hourly scans counted about 25% more units than every second of the same scans.
 
-Still to build: a 24-slot profile of the day; in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"), and in the price history three lines and the units sold as a second series in the chart, on an axis of its own at the right, and nothing for items with too few sales. The stock turns over in hours here, so "hours of stock" reads better than days.
+The addon has the daily lowest listing, units sold and sale price series and the market metrics in `Data.lua`, and the Ledger window shows them: the units sold as bars in a panel of their own under the prices, not on a second axis.
+
+Still to build: a 24-slot profile of the day, and in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"). The stock turns over in hours here, so "hours of stock" reads better than days.
 
 ## 5. Automatic distribution through CurseForge or Wago
 
