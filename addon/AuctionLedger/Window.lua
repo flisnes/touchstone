@@ -164,12 +164,13 @@ local function pillState()
 	if not last then return nil end
 	local age = time() - last
 	local textNow = "Prices " .. ageText(age) .. " old"
+	local pack = ns.prices.pack() or "the data pack"
 	if age > STALE_AGE then
-		return textNow .. ", update the addon", RED, "A release with newer prices comes out every day. Update the addon to get it."
+		return textNow .. ", update the data", RED, "A data pack with newer prices comes out every day. Update " .. pack .. " to get it."
 	elseif age > FRESH_AGE then
-		return textNow .. ", newer prices out", AMBER, "A release with newer prices is out. Update the addon to get it."
+		return textNow .. ", newer prices out", AMBER, "A data pack with newer prices is out. Update " .. pack .. " to get it."
 	end
-	return textNow, WHITE, "The next release comes out about an hour after midnight UTC."
+	return textNow, WHITE, "The next data pack comes out about an hour after midnight UTC."
 end
 
 local function createPill(parent)
@@ -184,7 +185,7 @@ local function createPill(parent)
 		local last = ns.prices.lastScan()
 		if not last then return end
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-		GameTooltip:AddLine("Newest scan in the addon's data")
+		GameTooltip:AddLine("Newest scan in the data pack")
 		GameTooltip:AddLine(date("%d %b %H:%M", last), 1, 1, 1)
 		if self.help then GameTooltip:AddLine(self.help, 0.6, 0.6, 0.6, true) end
 		GameTooltip:Show()
@@ -676,7 +677,7 @@ drawItem = function()
 	main.body:SetShown(loaded and itemId ~= nil)
 	main.empty:SetShown(not (loaded and itemId))
 	if not loaded then
-		main.empty:SetText("No price data is loaded. Update the addon to get the latest release.")
+		main.empty:SetText(ns.prices.problem() or "No price data is loaded.")
 		return
 	elseif not itemId then
 		main.empty:SetText("Type an item's name or id at the left, shift-click an item, or point at one and press the key set in the settings.")

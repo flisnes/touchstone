@@ -1,6 +1,8 @@
 local _, ns = ...
 
-local DATA            -- AuctionLedger_Data, set on login
+local DATA            -- AuctionLedger_Data, set by the data pack loaded at login
+local packName        -- the data pack in use, or the one the region needs: "AuctionLedger_Data_EU"
+local dataProblem     -- why there is no price data, as a sentence, or nil
 local db              -- AuctionLedgerDB
 local houseKey        -- key into DATA.houses: a house id or "group:<house name>"
 local houseLabel = "" -- "<faction>: <ruleset>" of that house, for the tooltip
@@ -160,6 +162,10 @@ ns.prices = {
 	hasScans = function() return DATA ~= nil and DATA.scanTimes ~= nil end,
 	-- Whether the addon has price data at all.
 	loaded = function() return DATA ~= nil and DATA.houses ~= nil and houseKey ~= nil end,
+	-- The name of the data pack, for messages: "AuctionLedger_Data_EU", or nil.
+	pack = function() return packName end,
+	-- Why there is no price data, as a sentence, or nil.
+	problem = function() return dataProblem end,
 }
 
 -- The English names of the listed items (DATA.names), for the search: the
@@ -624,7 +630,7 @@ end
 -- the window.
 function AuctionLedger_ShowHoveredItem()
 	if not DATA or not DATA.houses then
-		say("This build contains no price data.")
+		say(dataProblem or "No price data loaded.")
 		return
 	end
 	local itemId = tooltipItem(GameTooltip) or tooltipItem(ItemRefTooltip)
@@ -927,7 +933,7 @@ local function handleHouseCommand(arg)
 end
 
 local function dataText()
-	if not DATA or not DATA.houses then return "No price data loaded." end
+	if not DATA or not DATA.houses then return dataProblem or "No price data loaded." end
 	local text = format("Price data %s to %s, built %s.", DATA.days[1], DATA.days[#DATA.days],
 		DATA.generated and date("%Y-%m-%d %H:%M", DATA.generated) or "?")
 	if DATA.scanTimes then
@@ -1024,7 +1030,7 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 		return
 	end
 	if not DATA then
-		say("This build contains no price data.")
+		say(dataProblem or "No price data loaded.")
 		say("/ledger trades, /ledger settings and /ledger vendor work without it.")
 		return
 	end
@@ -1059,6 +1065,77 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	say(SOURCE_TEXT)
 end
 
+-- The price data comes in data packs: one addon per region, named
+-- AuctionLedger_Data_<region> and loaded on demand (collector/build-lua.mjs
+-- writes them). Each sets AuctionLedger_Data. Only the pack of the player's
+-- region is loaded; a client that does not tell its region gets the first
+-- pack installed. A pack's format says which layout of AuctionLedger_Data it
+-- has: this version reads formats DATA_FORMAT_MIN to DATA_FORMAT_MAX.
+local DATA_FORMAT_MIN, DATA_FORMAT_MAX = 1, 1
+local PACK_REGIONS = { "EU", "US", "KR", "TW" }
+local REGION_CODES = { [1] = "US", [2] = "KR", [3] = "EU", [4] = "TW", [5] = "CN" }
+local loadAddOn = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
+
+-- The player's region, "EU", or nil.
+local function regionCode()
+	if GetCurrentRegionName then
+		local ok, name = pcall(GetCurrentRegionName)
+		if ok and type(name) == "string" and name ~= "" then return name:upper() end
+	end
+	if GetCurrentRegion then
+		local ok, id = pcall(GetCurrentRegion)
+		if ok then return REGION_CODES[id] end
+	end
+	return nil
+end
+
+local function packFor(region) return "AuctionLedger_Data_" .. region end
+
+-- Why a pack did not load, from the reason LoadAddOn gives.
+local function loadFailure(name, reason)
+	if reason == "MISSING" then
+		return format("The data pack %s is not installed, so there are no prices. Install it next to Auction Ledger.", name)
+	elseif reason == "DISABLED" then
+		return format("The data pack %s is disabled. Enable it in the AddOns list at the character selection.", name)
+	elseif reason == "INTERFACE_VERSION" then
+		return format("The data pack %s is out of date for this client. Update it.", name)
+	end
+	return format("The data pack %s could not be loaded (%s).", name, tostring(reason))
+end
+
+-- Loads the data pack of the player's region. Returns AuctionLedger_Data, or
+-- nil and why there is none, as a sentence. Sets packName.
+local function loadDataPack()
+	local region = regionCode()
+	if region then
+		packName = packFor(region)
+		local ok, reason = loadAddOn(packName)
+		if not ok then return nil, loadFailure(packName, reason) end
+	else
+		for _, code in ipairs(PACK_REGIONS) do
+			if loadAddOn(packFor(code)) then
+				packName = packFor(code)
+				say("The client does not tell its region. Using the prices of %s.", code)
+				break
+			end
+		end
+		if not packName then
+			return nil, "No data pack is installed, so there are no prices. Install the one of your region (AuctionLedger_Data_EU, _US, _KR or _TW) next to Auction Ledger."
+		end
+	end
+	local data = AuctionLedger_Data
+	if type(data) ~= "table" or not data.houses then
+		return nil, format("The data pack %s has no price data. Update it.", packName)
+	end
+	local version = tonumber(data.format) or 0
+	if version > DATA_FORMAT_MAX then
+		return nil, format("The data pack %s needs a newer version of Auction Ledger. Update the addon.", packName)
+	elseif version < DATA_FORMAT_MIN then
+		return nil, format("The data pack %s is older than this version of Auction Ledger can read. Update the data pack.", packName)
+	end
+	return data
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -1074,13 +1151,13 @@ events:SetScript("OnEvent", function(_, event)
 	for _, init in ipairs(ns.onLogin) do
 		init(db)
 	end
-	DATA = AuctionLedger_Data
-	if not DATA or not DATA.houses then
-		say("No price data loaded. Update the addon to get the latest release.")
+	DATA, dataProblem = loadDataPack()
+	if not DATA then
+		say(dataProblem)
 		return
 	end
 	if DATA.days[#DATA.days] < cutoffDay() then
-		say("The price data is more than %d days old and is hidden. Update the addon.", DATA.maxAgeDays or 30)
+		say("The price data is more than %d days old and is hidden. Update %s.", DATA.maxAgeDays or 30, packName)
 	end
 	for i, seconds in ipairs(DATA.scanTimes or {}) do
 		scanLabels[i] = date("%d %b %H:%M", seconds)

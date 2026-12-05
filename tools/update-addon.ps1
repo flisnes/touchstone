@@ -1,29 +1,44 @@
 <#
 .SYNOPSIS
-Installs the latest Auction Ledger release into a WoW AddOns folder.
+Installs Auction Ledger and the data pack of one region from the latest
+release into a WoW AddOns folder.
+
+.DESCRIPTION
+The latest release has the addon (AuctionLedger-<version>.zip) and one data
+pack per region (AuctionLedger_Data_<REGION>-<date>.zip). This installs the
+addon and the data pack of -Region, replacing the installed copies. Saved
+settings and the trade log are kept: they are in the game's saved variables.
+Run it daily for the newest prices.
 
 .EXAMPLE
-.\update-addon.ps1 -AddOnsPath "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns"
+.\update-addon.ps1 -AddOnsPath "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns" -Region eu
 #>
 param(
     [Parameter(Mandatory)] [string] $AddOnsPath,
+    [ValidateSet('eu', 'us', 'kr', 'tw')] [string] $Region = 'eu',
     [string] $Repo = 'flisnes/wow-auction-ledger'
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
 
 $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" `
     -Headers @{ 'User-Agent' = 'auction-ledger-updater' }
-$asset = $release.assets | Where-Object { $_.name -like 'AuctionLedger-*.zip' } | Select-Object -First 1
-if (-not $asset) { throw "Release $($release.tag_name) has no addon zip." }
+$pack = "AuctionLedger_Data_$($Region.ToUpper())"
+$wanted = @(
+    @{ Folder = 'AuctionLedger'; Pattern = 'AuctionLedger-*.zip' },
+    @{ Folder = $pack; Pattern = "$pack-*.zip" }
+)
 
-$zip = Join-Path $env:TEMP $asset.name
-Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
-
-$target = Join-Path $AddOnsPath 'AuctionLedger'
-if (Test-Path $target) { Remove-Item $target -Recurse -Force }
-Expand-Archive $zip -DestinationPath $AddOnsPath
-Remove-Item $zip
-
-Write-Host "Installed $($release.tag_name) into $target"
+foreach ($item in $wanted) {
+    $asset = $release.assets | Where-Object { $_.name -like $item.Pattern } | Select-Object -First 1
+    if (-not $asset) { throw "Release $($release.tag_name) has no $($item.Pattern)." }
+    $zip = Join-Path $env:TEMP $asset.name
+    Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
+    $target = Join-Path $AddOnsPath $item.Folder
+    if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+    Expand-Archive $zip -DestinationPath $AddOnsPath
+    Remove-Item $zip
+    Write-Host "Installed $($asset.name) into $target"
+}

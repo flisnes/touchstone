@@ -18,7 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Repository variables: REGIONS (JSON array) to aggregate, ADDON_REGION for the addon release.
+  # Repository variables: REGIONS (JSON array) to aggregate and ship as data
+  # packs, ADDON_REGION for the item names and tooltips.
   REGIONS: ${{ vars.REGIONS || '["eu","us","kr","tw"]' }}
   ADDON_REGION: ${{ vars.ADDON_REGION || 'eu' }}
   GH_REPO: ${{ github.repository }}
@@ -34,7 +35,10 @@ jobs:
     outputs:
       site: ${{ steps.site.outcome }}
     steps:
+      # With the tags, which give the addon's version (git describe).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -104,18 +108,34 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
         run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
 
-      - name: Generate addon data
+      # One data pack per region: the addon AuctionLedger_Data_<REGION>
+      # (collector/build-lua.mjs), zipped on its own. A region without daily
+      # aggregates in the window gets no pack.
+      - name: Build data packs
         id: lua
-        run: node collector/build-lua.mjs --region "$ADDON_REGION" --data data --names out/catalog.json.gz --out addon/AuctionLedger/Data.lua
+        run: |
+          version=$(date -u +%F)
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          mkdir -p dist
+          for region in $(jq -r '.[]' <<< "$REGIONS"); do
+            pack="AuctionLedger_Data_${region^^}"
+            node collector/build-lua.mjs --region "$region" --data data --names out/catalog.json.gz \
+              --out "addon/${pack}/Data.lua" --version "$version"
+            if [ -f "addon/${pack}/Data.lua" ]; then
+              (cd addon && zip -q -r "../dist/${pack}-${version}.zip" "$pack")
+            fi
+          done
 
+      # The addon itself, from this commit, so that one release has all a
+      # player needs. Its version is the newest v* tag (git describe), not the
+      # date: it changes only with the code.
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
         run: |
-          version=$(date -u +%F)
-          sed -i "s/@version@/${version}/" addon/AuctionLedger/AuctionLedger.toc
-          mkdir -p dist
-          (cd addon && zip -q -r "../dist/AuctionLedger-${version}.zip" AuctionLedger)
-          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          addon_version=$(git describe --tags --match 'v*' 2>/dev/null || echo "0.0.0-$(git rev-parse --short HEAD)")
+          sed -i "s/@version@/${addon_version}/" addon/AuctionLedger/AuctionLedger.toc
+          (cd addon && zip -q -r "../dist/AuctionLedger-${addon_version}.zip" AuctionLedger)
+          echo "ADDON_VERSION=${addon_version}" >> "$GITHUB_ENV"
 
       - name: Publish release
         if: steps.lua.outputs.built == 'true'
@@ -123,13 +143,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="data-${VERSION}"
-          zip="dist/AuctionLedger-${VERSION}.zip"
+          regions=$(ls dist | sed -n 's/^AuctionLedger_Data_\([A-Z]*\)-.*\.zip$/\1/p' | paste -sd, - | sed 's/,/, /g')
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" "$zip" --clobber
+            gh release upload "$tag" dist/*.zip --clobber
           else
-            gh release create "$tag" "$zip" --latest \
+            gh release create "$tag" dist/*.zip --latest \
               --title "Price data ${VERSION}" \
-              --notes "Daily auction house medians and price statistics for the 29 days before ${VERSION}, region ${ADDON_REGION}. Source: Blizzard Entertainment."
+              --notes "Auction Ledger ${ADDON_VERSION} (AuctionLedger-${ADDON_VERSION}.zip) and one data pack per region (AuctionLedger_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION}. Install the addon and the data pack of your region. Source: Blizzard Entertainment."
           fi
 
       # The website steps run even if the addon steps failed: each deploy

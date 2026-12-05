@@ -3,9 +3,9 @@ name: Test
 on:
   push:
     branches: [main]
-    paths: ['collector/**', 'package.json', '.github/workflows/test.yml']
+    paths: ['collector/**', 'addon/AuctionLedger/AuctionLedger.toc', 'package.json', '.github/workflows/test.yml']
   pull_request:
-    paths: ['collector/**', 'package.json', '.github/workflows/test.yml']
+    paths: ['collector/**', 'addon/AuctionLedger/AuctionLedger.toc', 'package.json', '.github/workflows/test.yml']
 
 permissions:
   contents: read

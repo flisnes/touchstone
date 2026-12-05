@@ -1,10 +1,9 @@
 ## Interface: 16001
 ## Title: Auction Ledger
-## Notes: Daily auction house median prices, a log of your auction trades, and marks on auctions near the vendor price. Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.
+## Notes: Auction house price history, a log of your auction trades, and marks on auctions near the vendor price. The prices come in a data pack per region (AuctionLedger_Data_EU, _US, _KR, _TW). Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.
 ## Version: @version@
 ## SavedVariables: AuctionLedgerDB
 
-Data.lua
 AuctionLedger.lua
 Chart.lua
 Trades.lua

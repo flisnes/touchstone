@@ -108,10 +108,19 @@ Goal: players get the daily data through the CurseForge app or WowUp, with no sc
 3. Old versions stay downloadable, which conflicts with the 30-day rule (API terms 2(t)). The upload API probably cannot delete files. Mitigations: the addon already hides days older than 30 days by the player's clock; archive or delete old files on the site periodically.
 4. Opt the project out of CurseForge author rewards. The API terms forbid using the Data for monetization (2(i)) and ads attached to the application (2(c)).
 5. Size: a daily download of 2 to 3 MB per player (about 11 MB unpacked). Per-house loading (section 2) does not reduce the download, only what the game loads.
-6. Split into two projects: "Auction Ledger" (code, rare releases) and "Auction Ledger Data" (daily data releases, a dependency of the code addon). This keeps the code changelog readable.
+6. Split into the addon and data packs. Done: `AuctionLedger` holds the code and no Blizzard data, and `AuctionLedger_Data_<REGION>` (EU, US, KR, TW) are load-on-demand addons with `Data.lua`, built daily by `collector/build-lua.mjs`. The addon loads the pack of the player's region (`GetCurrentRegionName`, else `GetCurrentRegion`) and checks the pack's `format` against `DATA_FORMAT_MIN`/`MAX`. The daily release has the addon zip (version from the newest `v*` tag) and one zip per region pack.
 
 The GitHub release and `tools/update-addon.ps1` stay as a fallback.
 
-### Regions
+### Deleting old files (checked 2026-12-05)
 
-All four regions are collected and aggregated, but the release ships `ADDON_REGION` only. A player needs one region. Options: one zip per region in each release (`update-addon.ps1` gets a `-Region` parameter), or one data addon per region next to the code addon, which fits point 6 and per-house loading (section 2).
+The 30-day rule needs old data packs deleted without manual work. Upload is scriptable on every site; deletion is not:
+
+| Site | Scripted upload | Scripted delete |
+|---|---|---|
+| CurseForge | yes (`POST /api/projects/{id}/upload-file`) | none documented; third-party clients note there is no delete or archive endpoint |
+| Wago Addons | yes (`POST /api/projects/{id}/version`) | none documented; versions are deleted by hand in the web UI |
+| WoWInterface | yes (`/addons/update`) | none; removal by forum request |
+| GitHub Releases | yes | yes (the publish workflow does it) |
+
+So the data packs stay on GitHub releases for now, and the addon, which holds no Blizzard data, can go to any site. Still open: how players of the CurseForge or Wago apps get the data packs (WowUp installs from a GitHub URL; a repository per region pack would give each its own "latest release"), and asking CurseForge and Wago support whether a delete API or an expiry policy exists.

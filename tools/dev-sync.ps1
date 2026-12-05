@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Development setup: links the addon into a WoW AddOns folder and builds its
-Data.lua from the hourly scans, including the incomplete current day and
-one value per scan for the last days.
+Development setup: links the addon into a WoW AddOns folder and builds the
+data pack of one region from the hourly scans, including the incomplete
+current day and one value per scan for the last days.
 
 .DESCRIPTION
-1. Creates a junction <AddOnsPath>\AuctionLedger -> addon\AuctionLedger, so
-   edits to the addon take effect with /reload.
+1. Creates junctions <AddOnsPath>\AuctionLedger -> addon\AuctionLedger and
+   <AddOnsPath>\AuctionLedger_Data_<REGION> -> addon\AuctionLedger_Data_<REGION>,
+   so edits to the addon and new data take effect with /reload.
 2. Takes the completed days from the public "data" branch (the aggregates the
    nightly release is built from), downloads the scans of today and of window
    days not published yet from the private data repository, and aggregates
@@ -18,7 +19,8 @@ one value per scan for the last days.
 4. Downloads the item names of the website (its items.json), for the addon's
    search. Without a website, or when the download fails, the search has the
    names of the last download, or none.
-5. Writes addon\AuctionLedger\Data.lua (git-ignored).
+5. Writes the data pack addon\AuctionLedger_Data_<REGION> (git-ignored):
+   Data.lua and its TOC.
 
 Run it again to pick up new scans, then /reload in game. Needs git, Node 22 or
 later and gh with access to the data repository. Local scans are deleted once
@@ -52,20 +54,26 @@ function Assert-ExitCode([string] $What) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
-$source = Join-Path $root 'addon\AuctionLedger'
+$pack = "AuctionLedger_Data_$($Region.ToUpper())"
 
-# 1. Junction, which unlike a symbolic link needs no administrator rights.
-if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
-$link = Join-Path $AddOnsPath 'AuctionLedger'
-$existing = Get-Item $link -ErrorAction SilentlyContinue
-if (-not $existing) {
-    New-Item -ItemType Junction -Path $link -Target $source | Out-Null
-    Write-Host "Linked $link -> $source"
-} elseif (-not $existing.LinkType) {
-    throw "$link is a real folder (an installed release?). Remove it and run again."
-} elseif (([string]($existing.Target | Select-Object -First 1)).TrimEnd('\') -ne $source) {
-    throw "$link points to $($existing.Target), not to $source. Remove it and run again."
+# 1. Junctions, which unlike symbolic links need no administrator rights.
+function Add-Junction([string] $Name) {
+    $source = Join-Path $root "addon\$Name"
+    New-Item -ItemType Directory -Force $source | Out-Null
+    $link = Join-Path $AddOnsPath $Name
+    $existing = Get-Item $link -ErrorAction SilentlyContinue
+    if (-not $existing) {
+        New-Item -ItemType Junction -Path $link -Target $source | Out-Null
+        Write-Host "Linked $link -> $source"
+    } elseif (-not $existing.LinkType) {
+        throw "$link is a real folder (an installed release?). Remove it and run again."
+    } elseif (([string]($existing.Target | Select-Object -First 1)).TrimEnd('\') -ne $source) {
+        throw "$link points to $($existing.Target), not to $source. Remove it and run again."
+    }
 }
+if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
+Add-Junction 'AuctionLedger'
+Add-Junction $pack
 if ($LinkOnly) { return }
 
 Push-Location $root

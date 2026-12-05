@@ -5,23 +5,30 @@ Auction house price history for World of Warcraft: Forever, as an in-game addon 
 - **Addon:** prices in item tooltips, a Ledger window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/wow-auction-ledger/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
-Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon contains prices for the European region (EU).
+Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon gets its prices from a data pack: one per region (EU, US, KR, TW), published daily.
 
 Data source: Blizzard Entertainment. Auction Ledger is not affiliated with or endorsed by Blizzard Entertainment. See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
 
 ## Installing
 
-1. Download `AuctionLedger-<date>.zip` from the [latest release](https://github.com/flisnes/wow-auction-ledger/releases/latest).
-2. Extract it into `<WoW folder>\_forever_\Interface\AddOns`, so that the folder `AddOns\AuctionLedger` exists.
+The addon comes in two parts, both in the [latest release](https://github.com/flisnes/wow-auction-ledger/releases/latest):
+
+- `AuctionLedger-<version>.zip`: the addon itself. It changes only when the addon does.
+- `AuctionLedger_Data_<region>-<date>.zip`: the prices of one region (`EU`, `US`, `KR` or `TW`). A new one comes out every day.
+
+1. Download the addon and the data pack of your region.
+2. Extract both into `<WoW folder>\_forever_\Interface\AddOns`, so that the folders `AddOns\AuctionLedger` and, for example, `AddOns\AuctionLedger_Data_EU` exist.
 3. Restart the game, or type `/reload` if it is running.
 
-A new release with fresh prices is published every day. To update, repeat the steps above, or run this PowerShell script from a copy of this repository:
+The addon loads the data pack of the region you play in. Without it, the trade log and the vendor price marks still work, and the addon says which data pack to install.
+
+To get fresh prices, replace the data pack with the newest one, and the addon when there is a new version. This PowerShell script from a copy of this repository installs the newest of both:
 
 ```powershell
-.\tools\update-addon.ps1 -AddOnsPath "<WoW folder>\_forever_\Interface\AddOns"
+.\tools\update-addon.ps1 -AddOnsPath "<WoW folder>\_forever_\Interface\AddOns" -Region eu
 ```
 
-Your settings and trade log are kept in the game's saved variables and survive updates. The addon hides prices older than 30 days, so an install that is not updated gradually shows less data.
+Your settings and trade log are kept in the game's saved variables and survive updates. The addon hides prices older than 30 days, so a data pack that is not updated gradually shows less data.
 
 ## Using the addon
 
@@ -29,7 +36,7 @@ Your settings and trade log are kept in the game's saved variables and survive u
 - **Ledger window:** `/ledger` opens a window that works anywhere, with the tabs Item, Trades and Settings. The Item tab shows what an item usually costs, what it sells for, how many sell a day, where the market is going, and a chart of the lowest listing, the sale price and the units sold. To pick an item, type in the search box, shift-click the item while the window is open, or bind a key that opens the window for the item under the mouse (in the settings, or in the game's key bindings under "Auction Ledger"). The items you looked at are listed at the left, and Watch keeps one at the top of that list.
 - **Search:** the search box of the Ledger window lists, as you type, the items that have every typed word in their English name, in any order and also as part of a word: `dyn sol` finds Solid Dynamite. An item id works too, and a shift-click on an item with the cursor in the box puts its name there. Click an item, or press Enter for the marked one; the arrow keys and the mouse wheel move through the list, and Esc clears the search.
 - **Comparing houses:** the buttons Alliance, Horde and Blackwater in the Ledger window show the item in another house of your ruleset. This does not change the tooltips.
-- **Age of the prices:** the Ledger window tells how old its newest prices are. The text turns amber when a newer release is out and red when the data is more than two days old.
+- **Age of the prices:** the Ledger window tells how old its newest prices are. The text turns amber when a newer data pack is out and red when the data is more than two days old.
 - **Auction house window:** the item you select or put in the sell slot shows its price history with a chart.
 - **Ledger tab:** the auction house window gets a Ledger tab with the trade log and the settings.
 - **Trade log:** purchases and sales are recorded when you collect their mail from the mailbox, with totals per item, per category and overall, for one character or all of them. A sale counts with its proceeds after the auction house cut. Deposits and vendor sales are not tracked.
@@ -69,13 +76,15 @@ The website lists the items of one auction house with the typical lowest listing
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, builds the addon data, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, builds a data pack per region, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+
+A data pack is a load-on-demand addon, `AuctionLedger_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `AuctionLedger`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag.
 
 | Folder | Content |
 |---|---|
-| `addon/` | the addon |
+| `addon/` | the addon (the data packs are generated, not in git) |
 | `collector/` | API client, aggregation, addon data and website build (Node.js) |
 | `site/` | the website |
 | `.github/workflows/` | collection, daily publishing and tests |
 
-The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, publishes only the latest release, and replaces the website every day.
+The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, publishes only the latest release, and replaces the website every day. The data packs hold Blizzard data, so they are published only where old ones can be deleted automatically, which is GitHub releases for now. The addon itself holds none.

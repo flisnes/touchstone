@@ -60,6 +60,7 @@ function parseLua(text) {
     return body.split(', ').map((v) => (v.startsWith('"') ? v.slice(1, -1) : v === 'true' ? true : v === 'false' ? false : Number(v)));
   };
   const data = {
+    format: Number(/^  format = (\d+),$/m.exec(text)[1]),
     lastScan: Number(/^  lastScan = (\d+),$/m.exec(text)[1]),
     days: list('days'),
     daySales: list('daySales'),
@@ -127,7 +128,7 @@ test('Data.lua holds the values the website shows', () => {
 
     const run = (script, ...args) => execFileSync(process.execPath, [join(here, script), ...args], { encoding: 'utf8' });
     run('build-lua.mjs', '--region', 'eu', '--data', join(tmp, 'data'), '--out', join(tmp, 'Data.lua'),
-      '--names', join(tmp, 'items.json'));
+      '--names', join(tmp, 'items.json'), '--version', '2026-12-05');
     run('build-site.mjs', '--data', join(tmp, 'data'), '--catalog', join(tmp, 'none.json.gz'),
       '--site', join(here, '..', 'site'), '--out', join(tmp, 'site'));
 
@@ -136,6 +137,16 @@ test('Data.lua holds the values the website shows', () => {
     const meta = site(['eu', 'meta.json']);
     const buckets = site(['regions.json']).buckets;
     const rows = new Map(site(['eu', 'houses', `${HORDE}.json`]).map((row) => [row[0], row]));
+
+    // A load-on-demand data pack for the addon's client.
+    assert.equal(lua.format, 1);
+    const toc = readFileSync(join(tmp, 'AuctionLedger_Data_EU.toc'), 'utf8');
+    const baseToc = readFileSync(join(here, '..', 'addon', 'AuctionLedger', 'AuctionLedger.toc'), 'utf8');
+    assert.equal(/^## Interface: (.+)$/m.exec(toc)[1], /^## Interface: (\S+)/m.exec(baseToc)[1]);
+    assert.match(toc, /^## Version: 2026-12-05$/m);
+    assert.match(toc, /^## Dependencies: AuctionLedger$/m);
+    assert.match(toc, /^## LoadOnDemand: 1$/m);
+    assert.match(toc, /^Data\.lua$/m);
 
     assert.deepEqual(lua.days, meta.days);
     assert.deepEqual(lua.daySales, meta.sales);

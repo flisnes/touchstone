@@ -7,3 +7,4 @@ data/
 dist/
 _site/
 addon/AuctionLedger/Data.lua
+addon/AuctionLedger_Data_*/
