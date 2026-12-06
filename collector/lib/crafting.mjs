@@ -7,6 +7,8 @@
 // profession and crafted item, then by name ("Formula: Enchant Shield -
 // Stamina" teaches "Enchant Shield - Stamina"). A recipe that no item
 // teaches is learned from a trainer, or for a few recipes, from a quest.
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { mapLimit } from './bnet.mjs';
 
 const RECIPE_CLASS = 9;
@@ -112,6 +114,45 @@ export function recipeItemIds(recipes) {
     for (const id of recipe.taughtBy ?? []) ids.add(id);
   }
   return ids;
+}
+
+// The recipes as the website's crafting.json has them:
+//   { professions: [[id, name, icon]],
+//     recipes: [[id, name, professionId, craftedId, minQty, maxQty,
+//                [reagentId, qty, ...], [recipeItemId, ...], skill, description]] }
+export function craftingJson({ professions, recipes }) {
+  return {
+    professions: professions.map((p) => [p.id, p.name, p.icon]),
+    recipes: recipes.map((r) => [
+      r.id, r.name, r.profession, r.crafted, r.quantity[0], r.quantity[1],
+      r.reagents.flat(), r.taughtBy ?? [], r.skill ?? null, r.description,
+    ]),
+  };
+}
+
+// The recipes for the addon's data pack (build-lua.mjs), from the file
+// fetch-catalog.mjs writes (.json.gz) or from the website's crafting.json
+// (craftingJson), which a development build downloads. Returns
+// { professions: [{ id, name, icon }], recipes }, the recipes as
+// linkRecipeItems leaves them, or null if the file has no recipes.
+export function readRecipes(path) {
+  const raw = readFileSync(path);
+  const data = JSON.parse(path.endsWith('.gz') ? gunzipSync(raw) : raw);
+  const crafting = data.crafting ?? data;
+  if (!Array.isArray(crafting?.recipes) || !Array.isArray(crafting.professions)) return null;
+  return {
+    professions: crafting.professions.map((p) => (Array.isArray(p) ? { id: p[0], name: p[1], icon: p[2] ?? null } : p)),
+    recipes: crafting.recipes.map((r) => {
+      if (!Array.isArray(r)) return { ...r, taughtBy: r.taughtBy ?? [], skill: r.skill ?? null };
+      const [id, name, profession, crafted, min, max, flat, taughtBy, skill, description] = r;
+      const reagents = [];
+      for (let i = 0; i < flat.length; i += 2) reagents.push([flat[i], flat[i + 1]]);
+      return {
+        id, name, profession, crafted: crafted ?? null, quantity: [min, max], reagents,
+        taughtBy: taughtBy ?? [], skill: skill ?? null, description: description ?? null,
+      };
+    }),
+  };
 }
 
 function push(map, key, value) {

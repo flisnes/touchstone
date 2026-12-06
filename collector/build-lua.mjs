@@ -39,22 +39,41 @@
 // the quality of the items that are not Common (0 Poor, 2 Uncommon, 3 Rare
 // and so on). Without the file, or for an item it lacks, there is no name.
 //
+// With --recipes (the file fetch-catalog.mjs writes, or the website's
+// crafting.json) the data has the recipes of every profession
+// (lib/crafting.mjs), for the addon's crafting costs:
+// AuctionLedger_Data.professions has "icon;name" per profession id, the icon
+// as a file id, and AuctionLedger_Data.recipes one string per recipe id,
+//   "profession;crafted item;min;max;skill;reagents;recipe items;name"
+// with the quantity made as min and max, the reagents as "id,quantity,id,
+// quantity", the items that teach the recipe as "id,id", and empty fields
+// for a recipe that makes no item (an enchantment), needs no skill level or
+// is taught by a trainer. The name is last, so it may hold any character.
+// AuctionLedger_Data.recipeTexts has the description of the recipes that make
+// no item. The items recipes refer to get a name like the listed ones.
+//
 // Houses are labelled with their id, since names are not unique, and groups
 // (lib/window.mjs) with "(all)".
 //
-// With --scan-days N (development builds, tools/dev-sync.ps1) the data also
-// has one value per scan for the last N days, from the snapshots written by
-// reduce-scans.mjs: AuctionLedger_Data.scanTimes lists the scans' times in
-// seconds since the epoch, and each house has a scans table with one string
-// of scan medians per item. Groups have none, and --scan-houses limits them
-// to the listed house ids: the scans are most of the file's size.
+// The data also has one price per scan ("hourly prices") for the last
+// --hourly-days days (default HOURLY_DAYS; 0 for none), from the hourly files
+// written by aggregate.mjs (lib/hourly.mjs): AuctionLedger_Data.scanDays
+// lists the days that have them, scanTimes has per such day the times of its
+// scans in seconds since the epoch, scanField says what a value is ("median":
+// the median unit price of the scan), and each house has a scans table with
+// one string per item: the values of each day separated by ",", the days by
+// ";", with one part per day of scanDays ("120,,130;;125,125"). Empty values
+// at the end of a day are left out. Groups have no scans, and --scan-houses
+// (development builds) limits them to the listed house ids. The addon can
+// keep the days that leave the pack (AuctionLedger_Cache).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readItemNames } from './lib/catalog.mjs';
+import { readRecipes, recipeItemIds } from './lib/crafting.mjs';
+import { HOURLY_DAYS, HOURLY_FIELD, hourlyDates, loadHourly } from './lib/hourly.mjs';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
-import { loadScanSeries, stampAt, stampSeconds } from './lib/snapshots.mjs';
 import { SIGNALS, marketStats, roundMarket } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
 import { loadWindow } from './lib/window.mjs';
@@ -70,12 +89,14 @@ const { values: args } = parseArgs({
     version: { type: 'string', default: 'dev' },
     // Item names for the search: fetch-catalog.mjs output or the website's items.json.
     names: { type: 'string', default: '' },
+    // Recipes for the crafting costs: fetch-catalog.mjs output or the website's crafting.json.
+    recipes: { type: 'string', default: '' },
     // Development builds: append the incomplete current day to the window.
     'include-today': { type: 'boolean', default: false },
-    // Development builds: one value per scan for this many days.
-    'scan-days': { type: 'string', default: '0' },
+    // Days with one price per scan, and for development builds the houses
+    // that get them (default: every house).
+    'hourly-days': { type: 'string', default: String(HOURLY_DAYS) },
     'scan-houses': { type: 'string', default: '' },
-    snapshots: { type: 'string', default: 'snapshots' },
   },
 });
 
@@ -100,23 +121,23 @@ if (daysFound === 0) {
   process.exit(0);
 }
 
-const scanDays = Number(args['scan-days']);
-if (!(scanDays >= 0)) throw new Error(`--scan-days ${args['scan-days']}: not a number of days`);
+const hourlyDays = Number(args['hourly-days']);
+if (!(hourlyDays >= 0)) throw new Error(`--hourly-days ${args['hourly-days']}: not a number of days`);
 const scanHouses = args['scan-houses'].split(',').filter(Boolean).map(Number);
 const unknown = scanHouses.filter((id) => !houses.has(id));
 if (unknown.length > 0) {
   const ids = [...houses.keys()].filter((key) => typeof key === 'number').sort((a, b) => a - b);
   throw new Error(`--scan-houses: no house ${unknown.join(', ')}. The houses are ${ids.join(', ')}.`);
 }
-const scans = scanDays > 0
-  ? loadScanSeries(join(args.snapshots, args.region), stampAt(new Date(Date.now() - scanDays * 86400e3)))
-  : { stamps: [], houses: new Map() };
+const hourly = loadHourly(join(args.data, 'hourly', args.region),
+  hourlyDates(hourlyDays, new Date(), { includeToday: args['include-today'] }));
+const scanCount = hourly.days.reduce((sum, day) => sum + day.times.length, 0);
 
 // An aggregate written before it recorded its last scan: the end of its day,
 // which with hourly scans is at most an hour after that scan.
 const newestDay = dates[days.scans.findLastIndex((n) => n != null)];
 const lastScan = Math.max(lastDailyScan ?? Date.parse(`${newestDay}T24:00:00Z`) / 1000,
-  ...scans.stamps.slice(-1).map(stampSeconds));
+  ...hourly.days.slice(-1).map((day) => day.times.at(-1)));
 
 const lines = [
   '-- Generated by collector/build-lua.mjs. Do not edit.',
@@ -134,7 +155,11 @@ const lines = [
   '  signals = {',
   ...Object.entries(SIGNALS).map(([key, s]) => `    [${luaString(key)}] = { label = ${luaString(s.label)}, text = ${luaString(s.text)} },`),
   '  },',
-  ...(scans.stamps.length > 0 ? [`  scanTimes = { ${scans.stamps.map(stampSeconds).join(', ')} },`] : []),
+  ...(hourly.days.length > 0 ? [
+    `  scanField = ${luaString(HOURLY_FIELD)},`,
+    `  scanDays = { ${hourly.days.map((day) => luaString(day.date)).join(', ')} },`,
+    `  scanTimes = { ${hourly.days.map((day) => `{ ${day.times.join(', ')} }`).join(', ')} },`,
+  ] : []),
   '  houses = {},',
   '}',
   'local H = AuctionLedger_Data.houses',
@@ -171,12 +196,12 @@ for (const [key, house] of houses) {
   itemCount += items.length;
 
   const wanted = typeof key === 'number' && (scanHouses.length === 0 || scanHouses.includes(key));
-  const scanHouse = wanted && scans.stamps.length > 0 && scans.houses.get(key);
+  const scanHouse = wanted && hourly.houses.get(key);
   if (scanHouse) {
     scanHouseCount++;
     lines.push(`do local function load() H[${luaKey}].scans = {`);
-    for (const [itemId, series] of [...scanHouse.items].sort((a, b) => a[0] - b[0])) {
-      lines.push(`[${itemId}]="${series.median.map((v) => v ?? '').join(',')}",`);
+    for (const [itemId, parts] of [...scanHouse].sort((a, b) => a[0] - b[0])) {
+      lines.push(`[${itemId}]="${hourly.days.map((_, d) => parts[d] ?? '').join(';')}",`);
     }
     lines.push('} end load() end');
   }
@@ -186,7 +211,31 @@ for (const [key, house] of houses) {
 // client happens to know, so a missing file does not stop the build.
 const catalog = args.names && existsSync(args.names) ? readItemNames(args.names) : new Map();
 if (args.names && catalog.size === 0) console.log(`No item names in ${args.names}: the addon's search has no names`);
-const named = [...listedIds].filter((id) => catalog.has(id)).sort((a, b) => a - b);
+
+// Recipes are an extra as well: without them the addon shows no crafting.
+const crafting = args.recipes && existsSync(args.recipes) ? readRecipes(args.recipes) : null;
+if (args.recipes && !crafting) console.log(`No recipes in ${args.recipes}: the addon shows no crafting costs`);
+const recipeIds = crafting ? recipeItemIds(crafting.recipes) : new Set();
+if (crafting) {
+  lines.push('do local function load() AuctionLedger_Data.professions = {');
+  for (const p of crafting.professions) lines.push(`[${p.id}]=${luaString(`${p.icon ?? ''};${p.name}`)},`);
+  lines.push('} end load() end');
+  const recipes = [...crafting.recipes].sort((a, b) => a.id - b.id);
+  lines.push('do local function load() AuctionLedger_Data.recipes = {');
+  for (const r of recipes) {
+    const fields = [r.profession, r.crafted ?? '', r.quantity[0], r.quantity[1], r.skill ?? '',
+      r.reagents.flat().join(','), (r.taughtBy ?? []).join(','), r.name];
+    lines.push(`[${r.id}]=${luaString(fields.join(';'))},`);
+  }
+  lines.push('} end load() end');
+  lines.push('do local function load() AuctionLedger_Data.recipeTexts = {');
+  for (const r of recipes) {
+    if (r.crafted == null && r.description) lines.push(`[${r.id}]=${luaString(r.description)},`);
+  }
+  lines.push('} end load() end');
+}
+
+const named = [...new Set([...listedIds, ...recipeIds])].filter((id) => catalog.has(id)).sort((a, b) => a - b);
 if (named.length > 0) {
   lines.push('do local function load() AuctionLedger_Data.names = {');
   for (const id of named) lines.push(`[${id}]=${luaString(catalog.get(id).name)},`);
@@ -204,8 +253,9 @@ writeFileSync(join(dirname(out), `${packName}.toc`), packToc());
 
 const sizeMb = (statSync(out).size / 1e6).toFixed(1);
 const summary = `${houses.size} houses, ${daysFound} days between ${dates[0]} and ${dates.at(-1)}, ` +
-  `${itemCount} items, ${statCount} with stats, ${named.length} of ${listedIds.size} named, last scan ${new Date(lastScan * 1000).toISOString().slice(0, 16)}Z, ` +
-  (scans.stamps.length > 0 ? `${scans.stamps.length} scans since ${scans.stamps[0]} for ${scanHouseCount} houses, ` : '') +
+  `${itemCount} items, ${statCount} with stats, ${named.filter((id) => listedIds.has(id)).length} of ${listedIds.size} named, ` +
+  (crafting ? `${crafting.recipes.length} recipes, ` : '') + `last scan ${new Date(lastScan * 1000).toISOString().slice(0, 16)}Z, ` +
+  (scanCount > 0 ? `${scanCount} scans on ${hourly.days.length} days from ${hourly.days[0].date} for ${scanHouseCount} houses, ` : '') +
   `${sizeMb} MB`;
 console.log(`Wrote ${out}: ${summary}`);
 

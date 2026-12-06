@@ -2,29 +2,30 @@
 .SYNOPSIS
 Development setup: links the addon into a WoW AddOns folder and builds the
 data pack of one region from the hourly scans, including the incomplete
-current day and one value per scan for the last days.
+current day.
 
 .DESCRIPTION
-1. Creates junctions <AddOnsPath>\AuctionLedger -> addon\AuctionLedger and
-   <AddOnsPath>\AuctionLedger_Data_<REGION> -> addon\AuctionLedger_Data_<REGION>,
+1. Creates junctions in <AddOnsPath> for AuctionLedger, AuctionLedger_Cache
+   and AuctionLedger_Data_<REGION> to the folders of the same names in addon\,
    so edits to the addon and new data take effect with /reload.
-2. Takes the completed days from the public "data" branch (the aggregates the
-   nightly release is built from), downloads the scans of today and of window
-   days not published yet from the private data repository, and aggregates
-   those.
-3. Downloads the scans of the last -ScanDays days and reduces each to a
-   snapshot in snapshots\<region> (collector\reduce-scans.mjs), from which
-   the addon gets one value per scan. A scan is downloaded once: about 10 MB
-   each for EU or US, 24 per day.
-4. Downloads the item names of the website (its items.json), for the addon's
-   search. Without a website, or when the download fails, the search has the
-   names of the last download, or none.
+2. Takes what is published on the "data" branch: the daily aggregates of the
+   completed days, and the hourly prices of the last days (the files the
+   nightly release is built from).
+3. Downloads the scans of today, and of window days not published yet, from
+   the private data repository and aggregates them. For a day of the last
+   -HourlyDays days that has no hourly prices yet, it downloads that day's
+   scans as well, builds the hourly prices from them and deletes the scans:
+   about 10 MB a scan for EU or US, 24 a day, each day only once.
+4. Downloads the item names (items.json) and the recipes (crafting.json) of
+   the website, for the addon's search and its crafting costs. Without a
+   website, or when a download fails, the addon has those of the last
+   download, or none.
 5. Writes the data pack addon\AuctionLedger_Data_<REGION> (git-ignored):
    Data.lua and its TOC.
 
 Run it again to pick up new scans, then /reload in game. Needs git, Node 22 or
 later and gh with access to the data repository. Local scans are deleted once
-they are reduced and their day is published, or they leave the 29-day window.
+their day is published or has left the 29-day window.
 
 .EXAMPLE
 .\tools\dev-sync.ps1
@@ -38,11 +39,11 @@ param(
     # Default: the repository of this checkout, and <owner>/auction-ledger-data.
     [string] $Repo,
     [string] $DataRepo,
-    # Days with one value per scan in the addon, at most 29. 0 leaves them out.
-    [ValidateRange(0, 29)] [int] $ScanDays = 3,
-    # House ids that get the values per scan, for a smaller Data.lua. Default: every house.
+    # Days before today with hourly prices in the data pack, as in a release. 0 leaves them out.
+    [Alias('ScanDays')] [ValidateRange(0, 29)] [int] $HourlyDays = 7,
+    # House ids that get the hourly prices, for a smaller Data.lua. Default: every house.
     [int[]] $ScanHouses = @(),
-    # Only create the junction.
+    # Only create the junctions.
     [switch] $LinkOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -51,6 +52,14 @@ $ProgressPreference = 'SilentlyContinue'
 
 function Assert-ExitCode([string] $What) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)." }
+}
+
+# Runs a command that may fail, without its error text. With the preference
+# 'Stop', Windows PowerShell turns the error text of a program into an error
+# of the script when it is redirected.
+function Invoke-Quiet([scriptblock] $Command) {
+    $ErrorActionPreference = 'Continue'
+    & $Command 2>$null
 }
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -73,6 +82,7 @@ function Add-Junction([string] $Name) {
 }
 if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
 Add-Junction 'AuctionLedger'
+Add-Junction 'AuctionLedger_Cache'
 Add-Junction $pack
 if ($LinkOnly) { return }
 
@@ -85,72 +95,104 @@ try {
     if (-not $DataRepo) { $DataRepo = "$($Repo.Split('/')[0])/auction-ledger-data" }
 
     $dailyDir = Join-Path $root "data\daily\$Region"
+    $hourlyDir = Join-Path $root "data\hourly\$Region"
     $scanDir = Join-Path $root 'scans'
-    $snapshotDir = Join-Path $root "snapshots\$Region"
-    New-Item -ItemType Directory -Force $dailyDir, $scanDir, $snapshotDir | Out-Null
+    New-Item -ItemType Directory -Force $dailyDir, $hourlyDir, $scanDir | Out-Null
 
-    # 2a. Completed days from the "data" branch. A local file with another
-    # hash (built here from scans while its day was incomplete, or replaced by
-    # a backfill) is downloaded again.
-    $published = @{}
+    # 2. The files of one kind ("daily" or "hourly") on the "data" branch, as
+    # name -> hash. A local file with another hash (built here from scans
+    # while its day was incomplete, or replaced by a backfill) is downloaded
+    # again.
     git ls-remote --exit-code --heads origin data | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        $listing = gh api "repos/$Repo/contents/daily/${Region}?ref=data" --jq '.[] | [.name, .sha] | @tsv'
-        if ($LASTEXITCODE -eq 0) {
-            foreach ($line in $listing) {
-                $name, $sha = $line -split "`t"
-                if ($name -like '*.json.gz') { $published[$name] = $sha }
-            }
-        } else {
-            Write-Host "The data branch has no days for region $Region."
+    $hasDataBranch = $LASTEXITCODE -eq 0
+    if (-not $hasDataBranch -and $LASTEXITCODE -ne 2) { throw "git ls-remote failed (exit code $LASTEXITCODE)." }
+    function Get-Published([string] $Kind, [string] $Dir) {
+        $published = @{}
+        if (-not $hasDataBranch) { return $published }
+        $listing = Invoke-Quiet { gh api "repos/$Repo/contents/$Kind/${Region}?ref=data" --jq '.[] | [.name, .sha] | @tsv' }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "The data branch has no $Kind files for region $Region."
+            return $published
         }
-    } elseif ($LASTEXITCODE -ne 2) {
-        throw "git ls-remote failed (exit code $LASTEXITCODE)."
+        foreach ($line in $listing) {
+            $name, $sha = $line -split "`t"
+            if ($name -like '*.json.gz') { $published[$name] = $sha }
+        }
+        $fetched = 0
+        foreach ($name in $published.Keys) {
+            $file = Join-Path $Dir $name
+            if ((Test-Path $file) -and (git hash-object --no-filters -- $file) -eq $published[$name]) { continue }
+            Invoke-WebRequest "https://raw.githubusercontent.com/$Repo/data/$Kind/$Region/$name" -OutFile $file -UseBasicParsing
+            $fetched++
+        }
+        Write-Host "Published $Kind files: $($published.Count) on the data branch, $fetched downloaded"
+        return $published
     }
-    $fetched = 0
-    foreach ($name in $published.Keys) {
-        $file = Join-Path $dailyDir $name
-        if ((Test-Path $file) -and (git hash-object --no-filters -- $file) -eq $published[$name]) { continue }
-        Invoke-WebRequest "https://raw.githubusercontent.com/$Repo/data/daily/$Region/$name" -OutFile $file -UseBasicParsing
-        $fetched++
-    }
-    Write-Host "Published days: $($published.Count) on the data branch, $fetched downloaded"
+    $published = Get-Published 'daily' $dailyDir
+    $publishedHourly = Get-Published 'hourly' $hourlyDir
 
-    # 2b and 3. Scans of today and of window days that are not published
-    # ($needed), and scans of the last $ScanDays days without a snapshot.
+    # 3. The scans: of today and of window days that are not published
+    # ($needed, kept on disk so that each run rebuilds those days), and of
+    # days of the last $HourlyDays days without hourly prices ($hourlyOnly).
     $today = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
     $oldest = [DateTime]::UtcNow.AddDays(-29).ToString('yyyy-MM-dd')
-    $since = [DateTime]::UtcNow.AddDays(-$ScanDays).ToString('yyyyMMddTHHmmZ')
-    $releaseId = gh api "repos/$DataRepo/releases/tags/scans-$Region" --jq .id
+    $hourlyOldest = [DateTime]::UtcNow.AddDays(-$HourlyDays).ToString('yyyy-MM-dd')
+    $releaseId = Invoke-Quiet { gh api "repos/$DataRepo/releases/tags/scans-$Region" --jq .id }
     if ($LASTEXITCODE -ne 0) { throw "No scans-$Region release in $DataRepo, or gh has no access to it." }
     $assets = gh api --paginate "repos/$DataRepo/releases/$releaseId/assets?per_page=100" --jq '.[] | [.name, .size] | @tsv'
     Assert-ExitCode 'Listing scans'
 
+    # Whether a completed day has hourly prices here that cover all of it. A
+    # file written before the day ended was built here from a part of its
+    # scans and is not published yet: it is built again.
+    function Test-Hourly([string] $Day) {
+        if ($publishedHourly.ContainsKey("$Day.json.gz")) { return $true }
+        $file = Get-Item (Join-Path $hourlyDir "$Day.json.gz") -ErrorAction SilentlyContinue
+        if (-not $file) { return $false }
+        $dayEnd = [DateTime]::ParseExact($Day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture).AddDays(1)
+        if ($file.LastWriteTimeUtc -ge $dayEnd) { return $true }
+        Remove-Item $file.FullName
+        return $false
+    }
+
     $needed = @{}
-    $wanted = @{}
+    $hourlyOnly = @{}
+    $hasHourly = @{}
     foreach ($line in $assets) {
         $name, $size = $line -split "`t"
-        if ($name -notmatch "^scan-$Region-((\d{4})(\d{2})(\d{2})T\d{4}Z)\.json\.gz$") { continue }
-        $stamp = $Matches[1]
-        $day = "$($Matches[2])-$($Matches[3])-$($Matches[4])"
+        if ($name -notmatch "^scan-$Region-(\d{4})(\d{2})(\d{2})T\d{4}Z\.json\.gz$") { continue }
+        $day = "$($Matches[1])-$($Matches[2])-$($Matches[3])"
         if ($day -lt $oldest -or $day -gt $today) { continue }
         if (-not $published.ContainsKey("$day.json.gz")) {
             $needed[$name] = [long]$size
-            $wanted[$name] = [long]$size
-        }
-        if ($ScanDays -gt 0 -and $stamp -ge $since -and -not (Test-Path (Join-Path $snapshotDir "$stamp.json.gz"))) {
-            $wanted[$name] = [long]$size
+        } elseif ($HourlyDays -gt 0 -and $day -ge $hourlyOldest) {
+            if (-not $hasHourly.ContainsKey($day)) { $hasHourly[$day] = Test-Hourly $day }
+            if (-not $hasHourly[$day]) {
+                if (-not $hourlyOnly.ContainsKey($day)) { $hourlyOnly[$day] = @{} }
+                $hourlyOnly[$day][$name] = [long]$size
+            }
         }
     }
 
-    # Reduces the local scans without a snapshot, then deletes the scans that
-    # the daily aggregates do not need.
-    $script:removed = 0
-    function Update-Snapshots {
-        if ($ScanDays -gt 0) {
-            node collector/reduce-scans.mjs --region $Region --scans $scanDir --out snapshots
-            Assert-ExitCode 'reduce-scans.mjs'
+    # Downloads the scans of $Wanted (name -> size) that are not on disk. A
+    # size mismatch is an interrupted download.
+    $script:downloaded = 0
+    function Get-Scans([hashtable] $Wanted) {
+        $missing = @($Wanted.Keys | Sort-Object | Where-Object {
+            $file = Get-Item (Join-Path $scanDir $_) -ErrorAction SilentlyContinue
+            -not $file -or $file.Length -ne $Wanted[$_]
+        })
+        for ($i = 0; $i -lt $missing.Count; $i += 24) {
+            $last = [Math]::Min($i + 23, $missing.Count - 1)
+            $patterns = $missing[$i..$last] | ForEach-Object { '--pattern'; $_ }
+            gh release download "scans-$Region" --repo $DataRepo --dir $scanDir --clobber @patterns
+            Assert-ExitCode 'Downloading scans'
         }
+        $script:downloaded += $missing.Count
+    }
+    # Deletes the local scans that the daily aggregates do not need.
+    $script:removed = 0
+    function Remove-Scans {
         foreach ($file in Get-ChildItem $scanDir -Filter "scan-$Region-*.json.gz") {
             if (-not $needed.ContainsKey($file.Name)) {
                 Remove-Item $file.FullName
@@ -159,48 +201,55 @@ try {
         }
     }
 
-    # A size mismatch is an interrupted download. In batches, so that the
-    # first run does not hold every scan of $ScanDays days on disk at once.
-    $missing = @($wanted.Keys | Sort-Object | Where-Object {
-        $file = Get-Item (Join-Path $scanDir $_) -ErrorAction SilentlyContinue
-        -not $file -or $file.Length -ne $wanted[$_]
-    })
-    for ($i = 0; $i -lt $missing.Count; $i += 24) {
-        $last = [Math]::Min($i + 23, $missing.Count - 1)
-        Write-Host "Downloading scans $($i + 1) to $($last + 1) of $($missing.Count)"
-        $patterns = $missing[$i..$last] | ForEach-Object { '--pattern'; $_ }
-        gh release download "scans-$Region" --repo $DataRepo --dir $scanDir --clobber @patterns
-        Assert-ExitCode 'Downloading scans'
-        Update-Snapshots
+    # A day at a time, so that the first run does not hold the scans of every
+    # day on disk at once. Without --force only the hourly prices are written:
+    # the day has its daily aggregate.
+    foreach ($day in ($hourlyOnly.Keys | Sort-Object)) {
+        Write-Host "Hourly prices of ${day}: downloading $($hourlyOnly[$day].Count) scans"
+        Get-Scans $hourlyOnly[$day]
+        node collector/aggregate.mjs --region $Region --scans $scanDir --data data --hourly-days $HourlyDays --include-today
+        Assert-ExitCode 'aggregate.mjs'
+        Remove-Scans
     }
-    Update-Snapshots
-    Write-Host "Scans: $($needed.Count) kept for the daily aggregates, $($missing.Count) downloaded, $removed deleted"
 
-    # 2c and 5. --force rebuilds every day that has local scans, so a day
-    # aggregated while incomplete is replaced.
-    node collector/aggregate.mjs --region $Region --scans $scanDir --data data --force --include-today
+    Get-Scans $needed
+    Remove-Scans
+    Write-Host "Scans: $($needed.Count) kept for the daily aggregates, $downloaded downloaded, $removed deleted"
+
+    # --force rebuilds every day that has local scans, so a day aggregated
+    # while incomplete is replaced, with its hourly prices.
+    node collector/aggregate.mjs --region $Region --scans $scanDir --data data --force --include-today --hourly-days $HourlyDays
     Assert-ExitCode 'aggregate.mjs'
-    # 4. The website's item list. Not fatal: the addon also finds items by id.
+
+    # 4. The website's item list and recipes. Not fatal: the addon also finds
+    # items by id, and shows no crafting without recipes.
     $namesFile = Join-Path $root "out\items-$Region.json"
+    $recipesFile = Join-Path $root 'out\crafting.json'
     New-Item -ItemType Directory -Force (Split-Path $namesFile) | Out-Null
-    $site = gh api "repos/$Repo/pages" --jq .html_url
+    $site = Invoke-Quiet { gh api "repos/$Repo/pages" --jq .html_url }
     if ($LASTEXITCODE -eq 0 -and $site) {
-        try {
-            Invoke-WebRequest "$($site.TrimEnd('/'))/data/$Region/items.json" -OutFile "$namesFile.part" -UseBasicParsing
-            Move-Item "$namesFile.part" $namesFile -Force
-        } catch {
-            Write-Warning "Item names not downloaded: $($_.Exception.Message)"
+        $downloads = @(
+            @{ What = 'Item names'; Path = "data/$Region/items.json"; File = $namesFile },
+            @{ What = 'Recipes'; Path = 'data/crafting.json'; File = $recipesFile })
+        foreach ($download in $downloads) {
+            try {
+                Invoke-WebRequest "$($site.TrimEnd('/'))/$($download.Path)" -OutFile "$($download.File).part" -UseBasicParsing
+                Move-Item "$($download.File).part" $download.File -Force
+            } catch {
+                Write-Warning "$($download.What) not downloaded: $($_.Exception.Message)"
+            }
         }
     } else {
-        Write-Warning "No website found for $Repo, so no item names were downloaded."
+        Write-Warning "No website found for $Repo, so no item names and recipes were downloaded."
     }
 
-    $scanArgs = @('--scan-days', $ScanDays, '--snapshots', 'snapshots', '--names', $namesFile)
-    if ($ScanHouses.Count -gt 0) { $scanArgs += '--scan-houses', ($ScanHouses -join ',') }
-    node collector/build-lua.mjs --region $Region --data data --include-today @scanArgs
+    # 5. The data pack.
+    $packArgs = @('--hourly-days', $HourlyDays, '--names', $namesFile, '--recipes', $recipesFile)
+    if ($ScanHouses.Count -gt 0) { $packArgs += '--scan-houses', ($ScanHouses -join ',') }
+    node collector/build-lua.mjs --region $Region --data data --include-today @packArgs
     Assert-ExitCode 'build-lua.mjs'
 } finally {
     Pop-Location
 }
 
-Write-Host 'Done. In game: /reload (restart the client the first time, so it finds the new addon).'
+Write-Host 'Done. In game: /reload (restart the client the first time, so it finds the new addons).'

@@ -9,7 +9,9 @@ local houseLabel = "" -- "<faction>: <ruleset>" of that house, for the tooltip
 local characterKey    -- "<ruleset>-<faction>", the key for the saved house choice
 local seriesCache = {}
 local seriesIndex = {} -- [name in DATA.seriesFields] = its position in an item's string
-local scanLabels = {} -- [index into DATA.scanTimes] = the scan's local time, as text
+local packAxis        -- the scans of the data pack's hourly prices (makeAxis), or nil
+local cache           -- AuctionLedgerCache while hourly prices are kept, else nil
+local cacheAxes = {}  -- [house key] = the scans the cache has of that house (makeAxis)
 local tooltipItems = setmetatable({}, { __mode = "k" })   -- [tooltip] = the item it shows
 
 local PANEL_WIDTH, PANEL_HEIGHT = 290, 290
@@ -22,11 +24,12 @@ end
 -- Newer clients have these under C_CurrencyInfo and C_Item, older ones as globals.
 local coinTextureString = C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetCoinTextureString
 local getItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local loadAddOn = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
 
 -- The other files of the addon add to these tables while they load.
 ns.commands = {}      -- [name] = function(arg), run by /ledger <name> <arg>
 ns.onLogin = {}       -- functions called with the saved variables at login
-ns.options = {}       -- { text, get, set }: on/off settings, listed in the settings
+ns.options = {}       -- { text, get, set, note }: on/off settings, listed in the settings; note() gives a line under one
 ns.sourceText = SOURCE_TEXT
 
 local function formatMoney(copper)
@@ -80,16 +83,82 @@ local function seriesPart(raw, n)
 	end
 end
 
+-- Hourly prices: the data pack has one price per scan for its last days.
+-- DATA.scanDays lists those days, DATA.scanTimes[d] has the times of the
+-- scans of day d, and a house's scans[itemId] is "v,v,,v;v,v;...": the values
+-- of a day separated by ",", the days by ";", one part per day
+-- (collector/build-lua.mjs). An axis describes such a row of days:
+-- axis.days, axis.times (per day), axis.flat (the time of every scan, in
+-- order), axis.offsets[d] (the number of scans before day d), axis.n (the
+-- number of scans) and axis.labels (their local times, as text).
+local function makeAxis(days, times)
+	local axis = { days = days, times = times, flat = {}, offsets = {}, n = 0 }
+	for d = 1, #days do
+		axis.offsets[d] = axis.n
+		for _, seconds in ipairs(times[d] or {}) do
+			axis.n = axis.n + 1
+			axis.flat[axis.n] = seconds
+		end
+	end
+	axis.labels = setmetatable({}, { __index = function(labels, i)
+		local seconds = axis.flat[i]
+		if not seconds then return nil end
+		local text = date("%d %b %H:%M", seconds)
+		labels[i] = text
+		return text
+	end })
+	return axis
+end
+
+-- "120,,130;;125" on an axis -> { [1] = 120, [3] = 130, ... }, axis.n, with
+-- each value at the position of its scan. Scans before cutoff (seconds) are
+-- left out.
+local function parseScans(raw, axis, cutoff)
+	local values, d = {}, 0
+	for part in (raw .. ";"):gmatch("([^;]*);") do
+		d = d + 1
+		local base, times = axis.offsets[d], axis.times[d]
+		if base and part ~= "" then
+			local i = 0
+			for field in (part .. ","):gmatch("([^,]*),") do
+				i = i + 1
+				if field ~= "" and times[i] and times[i] >= cutoff then
+					values[base + i] = tonumber(field)
+				end
+			end
+		end
+	end
+	return values, axis.n
+end
+
+-- The hourly prices of a house: its axis and the strings per item. They come
+-- from the cache if it has the house, which then holds the pack's days too,
+-- else from the data pack. Nil if there are none.
+local function scanSource(house)
+	if not DATA or house == nil then return nil end
+	local axis = cacheAxes[house]
+	if axis then return axis, cache.houses[house].items end
+	local data = DATA.houses[house]
+	if packAxis and data and data.scans then return packAxis, data.scans end
+	return nil
+end
+
 -- An item's daily series in a house (default: the active one): one value per
 -- day of DATA.days. field is a name in DATA.seriesFields: "median" (default),
 -- "low" (the typical lowest listing), "sold" (estimated units) or "sale" (the
--- price it sold for). With perScan it is the median of each scan, which only a
--- development build has (DATA.scanTimes, built by tools/dev-sync.ps1).
+-- price it sold for). With perScan it is the price of each scan of the hourly
+-- prices (the median of the scan), with entry.times for the scans' times.
 -- entry.labels names the values. Nil if the house does not list the item.
 local function getSeries(itemId, perScan, field, house)
 	house = house or houseKey
 	local data = DATA and house and DATA.houses[house]
-	local source = data and (perScan and data.scans or not perScan and data.items)
+	if not data then return nil end
+	local axis, source
+	if perScan then
+		axis, source = scanSource(house)
+	else
+		source = data.items
+	end
 	local raw = source and source[itemId]
 	if not raw then return nil end
 	field = perScan and "scan" or field or "median"
@@ -98,8 +167,7 @@ local function getSeries(itemId, perScan, field, house)
 	if not entry then
 		local values, n
 		if perScan then
-			local cutoff = time() - (DATA.maxAgeDays or 30) * 86400
-			values, n = parseSeries(raw, function(i) return DATA.scanTimes[i] and DATA.scanTimes[i] >= cutoff end)
+			values, n = parseScans(raw, axis, time() - (DATA.maxAgeDays or 30) * 86400)
 		else
 			local cutoff = cutoffDay()
 			local shown = function(i) return DATA.days[i] and DATA.days[i] >= cutoff end
@@ -114,7 +182,8 @@ local function getSeries(itemId, perScan, field, house)
 				end
 			end
 		end
-		entry = { values = values, n = n, labels = perScan and scanLabels or DATA.days, perScan = perScan }
+		entry = { values = values, n = n, labels = perScan and axis.labels or DATA.days, perScan = perScan,
+			times = perScan and axis.flat or nil }
 		seriesCache[key] = entry
 	end
 	return entry
@@ -157,9 +226,16 @@ ns.prices = {
 	lastScan = function() return DATA and (DATA.lastScan or DATA.generated) or nil end,
 	-- The days of the series, "YYYY-MM-DD", oldest first.
 	days = function() return DATA and DATA.days or {} end,
-	-- One median per scan with entry.labels, or nil: a development build has them.
-	scans = function(itemId, house) return DATA and DATA.scanTimes and getSeries(itemId, true, nil, house) or nil end,
-	hasScans = function() return DATA ~= nil and DATA.scanTimes ~= nil end,
+	-- The hourly prices: one price per scan with entry.labels and entry.times
+	-- (seconds since the epoch), or nil if the house has none of the item.
+	scans = function(itemId, house) return DATA and getSeries(itemId, true, nil, house) or nil end,
+	-- Whether a house (default: the active one) has hourly prices, and the
+	-- number of days they cover.
+	hasScans = function(house) return scanSource(house or houseKey) ~= nil end,
+	scanDays = function(house)
+		local axis = scanSource(house or houseKey)
+		return axis and #axis.days or 0
+	end,
 	-- Whether the addon has price data at all.
 	loaded = function() return DATA ~= nil and DATA.houses ~= nil and houseKey ~= nil end,
 	-- The name of the data pack, for messages: "AuctionLedger_Data_EU", or nil.
@@ -168,9 +244,10 @@ ns.prices = {
 	problem = function() return dataProblem end,
 }
 
--- The English names of the listed items (DATA.names), for the search: the
--- client only knows the names of items it has loaded. Nil in data without
--- names, and once every day of the data is past the cutoff.
+-- The English names of the listed items and of the items that recipes refer
+-- to (DATA.names), for the search: the client only knows the names of items
+-- it has loaded. Nil in data without names, and once every day of the data is
+-- past the cutoff.
 local function itemNames()
 	if not DATA or not DATA.names or DATA.days[#DATA.days] < cutoffDay() then return nil end
 	return DATA.names
@@ -265,6 +342,16 @@ ns.items = {
 	searchable = function() return itemNames() ~= nil end,
 }
 
+-- For Crafting.lua: the recipes of the data, its professions and the
+-- descriptions of the recipes that make no item (DATA.recipes,
+-- DATA.professions and DATA.recipeTexts, see collector/build-lua.mjs). Nil in
+-- data without recipes, and like the names once the data is past the cutoff.
+ns.recipeData = function()
+	if not DATA or type(DATA.recipes) ~= "table" or type(DATA.professions) ~= "table" then return nil end
+	if DATA.days[#DATA.days] < cutoffDay() then return nil end
+	return DATA.recipes, DATA.professions, DATA.recipeTexts or {}
+end
+
 local function average(entry, fromIndex)
 	local sum, count = 0, 0
 	for i = math.max(fromIndex, 1), entry.n do
@@ -297,7 +384,7 @@ local function summaryLines(entry, itemId)
 			local scanValue, scanIndex
 			if scans then scanValue, scanIndex = latest(scans) end
 			if scanValue then
-				lines[1] = { "Latest scan " .. scanLabels[scanIndex], formatMoney(scanValue), "Latest scan", formatMoney(scanValue) }
+				lines[1] = { "Latest scan " .. scans.labels[scanIndex], formatMoney(scanValue), "Latest scan", formatMoney(scanValue) }
 			end
 			lines[#lines + 1] = { "Median " .. DATA.days[lastIndex], formatMoney(last), "Median", formatMoney(last) }
 			local avg7 = average(entry, entry.n - 6)
@@ -420,8 +507,241 @@ local function labelFor(key)
 	return DATA.houses[key].name or tostring(key)
 end
 
+-- Keeping hourly prices: the data pack has them for its last days only. With
+-- the setting on, the addon copies the hourly prices of the active house
+-- into AuctionLedgerCache each time it finds new ones in the pack, and keeps
+-- them until they are as old as the data may get (cutoffDay). A house stays
+-- in the cache once it is there, and is updated from the pack at every
+-- login. The cache is the saved variable of an addon of its own,
+-- AuctionLedger_Cache, which is loaded only while the setting is on:
+--   AuctionLedgerCache = { format, region, field, houses = { [house key] = {
+--     days = { "2026-11-10", ... }, times = { { seconds, ... }, ... },
+--     items = { [itemId] = "v,v;v,,v;..." } } } }
+-- with one part per day in an item's string, as in the pack. Whole days are
+-- merged: a day of the pack replaces the cache's copy if it has other scans.
+local CACHE_ADDON = "AuctionLedger_Cache"
+local CACHE_FORMAT = 1
+local cacheProblem   -- why hourly prices cannot be kept, as a sentence, or nil
+local entered = false -- whether the character has entered the world, so that its ruleset is known
+local packBytes      -- [house key] = the size of the pack's hourly prices of that house, in bytes
+
+local function clearSeries()
+	for key in pairs(seriesCache) do
+		seriesCache[key] = nil
+	end
+end
+
+-- raw without its first count parts.
+local function skipParts(raw, count)
+	local pos = 0
+	for _ = 1, count do
+		pos = raw:find(";", pos + 1, true)
+		if not pos then return "" end
+	end
+	return raw:sub(pos + 1)
+end
+
+-- raw without its last count parts.
+local function dropParts(raw, count)
+	for _ = 1, count do
+		raw = raw:match("^(.*);") or ""
+	end
+	return raw
+end
+
+local function sameTimes(a, b)
+	return a ~= nil and #a == #b and a[1] == b[1] and a[#a] == b[#b]
+end
+
+-- Brings the cache's copy of a house up to date: drops the days that are too
+-- old and takes the days of the pack that the cache lacks or has with other
+-- scans, and every day after the first such day. A pack older than the cache
+-- adds nothing. Returns whether the cache changed.
+local function mergeHouse(key)
+	local entry = cache.houses[key] or { days = {}, times = {}, items = {} }
+	local days, cutoff = entry.days, cutoffDay()
+	local expired = 0
+	while days[expired + 1] and days[expired + 1] < cutoff do
+		expired = expired + 1
+	end
+
+	local scans = packAxis and DATA.houses[key] and DATA.houses[key].scans
+	local packDays = packAxis and packAxis.days or {}
+	local from   -- the first day of the pack to take
+	if scans and #packDays > 0 and (#days == 0 or packDays[#packDays] >= days[#days]) then
+		local index = {}
+		for i, day in ipairs(days) do
+			index[day] = i
+		end
+		for p, day in ipairs(packDays) do
+			if day >= cutoff and not sameTimes(index[day] and entry.times[index[day]], packAxis.times[p]) then
+				from = p
+				break
+			end
+		end
+	end
+	if expired == 0 and not from then return false end
+
+	-- The cache keeps its days expired + 1 to kept, in nKeep parts, and gets
+	-- nTake parts of the pack after them.
+	local kept = #days
+	while from and kept > 0 and days[kept] >= packDays[from] do
+		kept = kept - 1
+	end
+	local dropped = #days - kept
+	local nKeep = math.max(kept - expired, 0)
+	local nTake = from and #packDays - from + 1 or 0
+	local newDays, newTimes = {}, {}
+	for i = expired + 1, kept do
+		newDays[#newDays + 1], newTimes[#newTimes + 1] = days[i], entry.times[i]
+	end
+	for p = from or 1, from and #packDays or 0 do
+		local times = {}
+		for i, seconds in ipairs(packAxis.times[p]) do
+			times[i] = seconds
+		end
+		newDays[#newDays + 1], newTimes[#newTimes + 1] = packDays[p], times
+	end
+
+	local items = entry.items
+	local emptyKeep, emptyTake = string.rep(";", nKeep - 1), string.rep(";", nTake - 1)
+	for itemId, raw in pairs(items) do
+		local merged
+		if nKeep > 0 then
+			merged = skipParts(dropParts(raw, dropped), expired)
+		end
+		if nTake > 0 then
+			local tail = scans[itemId] and skipParts(scans[itemId], from - 1) or emptyTake
+			merged = merged and (merged .. ";" .. tail) or tail
+		end
+		-- An item without a price in any of the days is left out.
+		items[itemId] = merged and merged:find("%d") and merged or nil
+	end
+	if nTake > 0 then
+		for itemId, raw in pairs(scans) do
+			if items[itemId] == nil then
+				local tail = skipParts(raw, from - 1)
+				if tail:find("%d") then
+					items[itemId] = nKeep > 0 and (emptyKeep .. ";" .. tail) or tail
+				end
+			end
+		end
+	end
+
+	if #newDays == 0 then
+		cache.houses[key] = nil
+	else
+		entry.days, entry.times = newDays, newTimes
+		cache.houses[key] = entry
+	end
+	return true
+end
+
+-- Loads the cache if the setting is on, and brings its houses and the active
+-- house up to date. Not before the character has entered the world: until
+-- then the active house may be a guess.
+local function updateCache()
+	if not entered or not db or not db.keepHourly or not DATA then return end
+	if not cache then
+		local ok, reason = loadAddOn(CACHE_ADDON)
+		if not ok then
+			cacheProblem = reason == "MISSING" and "The folder " .. CACHE_ADDON .. " is not installed. It comes with Auction Ledger: install the addon again."
+				or reason == "DISABLED" and "The addon " .. CACHE_ADDON .. " is disabled. Enable it in the AddOns list at the character selection."
+				or format("The addon %s could not be loaded (%s).", CACHE_ADDON, tostring(reason))
+			return
+		end
+		cacheProblem = nil
+		local saved, field = AuctionLedgerCache, DATA.scanField or "median"
+		if type(saved) ~= "table" or saved.format ~= CACHE_FORMAT or saved.region ~= DATA.region
+			or saved.field ~= field or type(saved.houses) ~= "table" then
+			saved = { format = CACHE_FORMAT, region = DATA.region, field = field, houses = {} }
+			AuctionLedgerCache = saved
+		end
+		cache = saved
+	end
+	local keys = {}
+	for key in pairs(cache.houses) do
+		keys[key] = true
+	end
+	if houseKey ~= nil then keys[houseKey] = true end
+	for key in pairs(keys) do
+		mergeHouse(key)
+	end
+	cacheAxes = {}
+	for key, entry in pairs(cache.houses) do
+		cacheAxes[key] = makeAxis(entry.days, entry.times)
+	end
+	clearSeries()
+end
+
+-- Stops keeping hourly prices and deletes the kept ones: the game writes the
+-- saved variable without them when the character logs out.
+local function dropCache()
+	if cache then AuctionLedgerCache = nil end
+	cache, cacheAxes = nil, {}
+	clearSeries()
+end
+
+-- The pack's hourly prices are most of what it takes in memory. This frees
+-- those of the houses the character cannot use: every house outside the
+-- ruleset of the active house, except the houses chosen with /ledger house.
+-- Such a house, chosen later, shows daily prices until the next login.
+local function dropUnusedScans()
+	if not packAxis then return end
+	local keep
+	for _, ids in pairs(RULESET_HOUSES) do
+		for _, id in ipairs(ids) do
+			if id == houseKey then
+				keep = {}
+				for _, other in ipairs(ids) do
+					keep[other] = true
+				end
+			end
+		end
+	end
+	if not keep then return end
+	for _, key in pairs(db.houses) do
+		keep[key] = true
+	end
+	for key, house in pairs(DATA.houses) do
+		if house.scans and not keep[key] then house.scans = nil end
+	end
+end
+
+-- For the settings: how much memory and disk space a house's hourly prices
+-- take for all the days they are kept, estimated from the pack, in bytes, or
+-- nil if the pack has none of the active house.
+local function cacheEstimate()
+	local data = packAxis and houseKey ~= nil and DATA.houses[houseKey]
+	if not data or not data.scans or #packAxis.days == 0 then return nil end
+	packBytes = packBytes or {}
+	if not packBytes[houseKey] then
+		local bytes = 0
+		for _, raw in pairs(data.scans) do
+			bytes = bytes + #raw
+		end
+		packBytes[houseKey] = bytes
+	end
+	return packBytes[houseKey] / #packAxis.days * (DATA.maxAgeDays or 30)
+end
+
+-- For the settings: the number of houses in the cache, their size in bytes
+-- and their oldest day.
+local function cacheUse()
+	local houses, bytes, oldest = 0, 0, nil
+	for _, entry in pairs(cache and cache.houses or {}) do
+		houses = houses + 1
+		for _, raw in pairs(entry.items) do
+			bytes = bytes + #raw
+		end
+		if entry.days[1] and (not oldest or entry.days[1] < oldest) then oldest = entry.days[1] end
+	end
+	return houses, bytes, oldest
+end
+
 local function setHouse(key)
 	houseKey, houseLabel = key, labelFor(key)
+	updateCache()
 end
 
 -- Sets the house: the one saved with /ledger house, else the detected one.
@@ -447,7 +767,7 @@ end
 
 -- Whether the charts show one price per scan instead of one per day.
 local function graphsPerScan()
-	return DATA.scanTimes ~= nil and db.graphPerDay ~= true
+	return packAxis ~= nil and db.graphPerDay ~= true
 end
 
 -- The chart of an item in the views of the auction house window: one price
@@ -458,9 +778,9 @@ local function viewSpec(itemId)
 end
 
 -- A button that switches the charts between scans and days. Nil if the data
--- has no scans.
+-- has no hourly prices.
 local function createModeButton(parent, redraw)
-	if not DATA.scanTimes then return nil end
+	if not packAxis then return nil end
 	local button = ns.createButton(parent, "", 80)
 	button:SetScript("OnClick", function()
 		db.graphPerDay = not db.graphPerDay or nil
@@ -470,7 +790,7 @@ local function createModeButton(parent, redraw)
 end
 
 local function setModeText(button, spec)
-	if button then button:SetText(spec.perScan and "Per scan" or "Per day") end
+	if button then button:SetText(spec.perScan and "Hourly" or "Daily") end
 end
 
 -- An item view: the item's name, the lines of the tooltip and the chart
@@ -877,8 +1197,12 @@ local function hookAuctionWindow()
 end
 
 local function hookAuctionHouse()
+	-- Not for the searches that Live.lua sends for the Ledger window, nor for
+	-- their results: those items are not in focus in this window.
 	local onSearch = function(itemKey)
-		onAuctionItem(type(itemKey) == "table" and itemKey.itemID or nil)
+		local itemId = type(itemKey) == "table" and itemKey.itemID or nil
+		if itemId and ns.live.searchSent(itemId) then return end
+		onAuctionItem(itemId)
 	end
 	for _, name in ipairs({ "SendSearchQuery", "SendSellSearchQuery" }) do
 		if C_AuctionHouse and C_AuctionHouse[name] then hooksecurefunc(C_AuctionHouse, name, onSearch) end
@@ -894,10 +1218,9 @@ local function hookAuctionHouse()
 		if event == "AUCTION_HOUSE_CLOSED" then
 			focusItem = nil
 			hideAuctionViews()
-		elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
-			onAuctionItem(type(arg) == "table" and arg.itemID or nil)
-		elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
-			onAuctionItem(arg)
+		elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+			local itemId = type(arg) == "table" and arg.itemID or arg
+			if not ns.live.isOwn(itemId) then onAuctionItem(itemId) end
 		end
 	end)
 	-- A client with the older auction house lacks the search events.
@@ -936,8 +1259,8 @@ local function dataText()
 	if not DATA or not DATA.houses then return dataProblem or "No price data loaded." end
 	local text = format("Price data %s to %s, built %s.", DATA.days[1], DATA.days[#DATA.days],
 		DATA.generated and date("%Y-%m-%d %H:%M", DATA.generated) or "?")
-	if DATA.scanTimes then
-		text = text .. format(" %d scans from %s to %s.", #scanLabels, scanLabels[1], scanLabels[#scanLabels])
+	if packAxis and packAxis.n > 0 then
+		text = text .. format(" Hourly prices from %s to %s.", packAxis.labels[1], packAxis.labels[packAxis.n])
 	end
 	return text
 end
@@ -976,6 +1299,10 @@ ns.house = {
 	-- Nil without price data.
 	name = function()
 		return DATA and DATA.houses and houseKey and DATA.houses[houseKey].name
+	end,
+	-- "Horde: Normal" for the house with that key, or nil.
+	label = function(key)
+		return DATA and DATA.houses and DATA.houses[key] and labelFor(key) or nil
 	end,
 	-- Selects the house delta places further down the list of /ledger house.
 	step = function(delta)
@@ -1016,9 +1343,40 @@ local besideOption = {
 		if shown and focusItem then showAuctionItem(focusItem) end
 	end,
 }
+local function megabytes(bytes)
+	return format(bytes >= 10e6 and "%.0f MB" or "%.1f MB", bytes / 1e6)
+end
+local hourlyOption = {
+	text = "Keep the hourly prices for a month, not only for the last days",
+	-- A line under the setting: what it costs, or what it holds now.
+	note = function()
+		if not DATA or not packAxis then return "This data pack has no hourly prices." end
+		if cacheProblem then return cacheProblem end
+		if cache then
+			local houses, bytes, oldest = cacheUse()
+			if houses == 0 then return "Nothing kept yet: this auction house has no hourly prices." end
+			return format("Keeps %s for %d auction house%s, from %s on. Turning it off deletes them.",
+				megabytes(bytes), houses, houses == 1 and "" or "s", ns.chart.dayName(oldest).long)
+		end
+		local estimate = cacheEstimate()
+		return format("The data pack has them for %d days. Keeping %d days takes about %s of memory and disk space for each auction house you use, and makes logging in and out slower.",
+			#packAxis.days, DATA.maxAgeDays or 30, estimate and megabytes(estimate) or "20 MB")
+	end,
+	get = function() return db.keepHourly == true end,
+	set = function(on)
+		db.keepHourly = on or nil
+		if on then
+			updateCache()
+		else
+			dropCache()
+		end
+		if ns.window and ns.window.refresh then ns.window.refresh() end
+	end,
+}
 ns.options[#ns.options + 1] = tooltipOption
 ns.options[#ns.options + 1] = panelOption
 ns.options[#ns.options + 1] = besideOption
+ns.options[#ns.options + 1] = hourlyOption
 
 SLASH_AUCTIONLEDGER1 = "/ledger"
 SlashCmdList.AUCTIONLEDGER = function(msg)
@@ -1061,7 +1419,7 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	say("/ledger opens the Ledger window. /ledger <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
 	say("/ledger house lists auction houses. /ledger ah turns the price history in the auction house window on or off.")
 	say("/ledger trades shows what you bought and sold, /ledger settings the settings. Both are also in the Ledger tab of the auction house window.")
-	say("/ledger vendor marks auctions near the vendor price.")
+	say("/ledger vendor marks auctions near the vendor price. /ledger live tells what was read from the auction house.")
 	say(SOURCE_TEXT)
 end
 
@@ -1074,7 +1432,6 @@ end
 local DATA_FORMAT_MIN, DATA_FORMAT_MAX = 1, 1
 local PACK_REGIONS = { "EU", "US", "KR", "TW" }
 local REGION_CODES = { [1] = "US", [2] = "KR", [3] = "EU", [4] = "TW", [5] = "CN" }
-local loadAddOn = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
 
 -- The player's region, "EU", or nil.
 local function regionCode()
@@ -1141,8 +1498,14 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_ENTERING_WORLD" then
-		-- Again, in case the game rules were not loaded at login.
-		if db and DATA and DATA.houses then chooseHouse() end
+		-- Again, in case the game rules were not loaded at login. The house
+		-- is then certain, so the hourly prices are sorted out here.
+		if db and DATA and DATA.houses then
+			local first = not entered
+			entered = true
+			chooseHouse()
+			if first then dropUnusedScans() end
+		end
 		return
 	end
 	AuctionLedgerDB = AuctionLedgerDB or {}
@@ -1159,8 +1522,8 @@ events:SetScript("OnEvent", function(_, event)
 	if DATA.days[#DATA.days] < cutoffDay() then
 		say("The price data is more than %d days old and is hidden. Update %s.", DATA.maxAgeDays or 30, packName)
 	end
-	for i, seconds in ipairs(DATA.scanTimes or {}) do
-		scanLabels[i] = date("%d %b %H:%M", seconds)
+	if type(DATA.scanDays) == "table" and type(DATA.scanTimes) == "table" and type(DATA.scanTimes[1]) == "table" then
+		packAxis = makeAxis(DATA.scanDays, DATA.scanTimes)
 	end
 	for i, name in ipairs(DATA.seriesFields or {}) do
 		seriesIndex[name] = i

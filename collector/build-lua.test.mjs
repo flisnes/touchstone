@@ -9,8 +9,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { craftingJson } from './lib/crafting.mjs';
+import { hourlyFile, hourlyOf } from './lib/hourly.mjs';
 import { SIGNALS } from './lib/market.mjs';
 import { windowDays } from './lib/retention.mjs';
+import { stampSeconds } from './lib/snapshots.mjs';
 import { SERIES } from './lib/window.mjs';
 import { quantile } from './lib/window-stats.mjs';
 
@@ -53,6 +56,26 @@ function writeFixture(dir, dates) {
   });
 }
 
+// Hourly files for the last two days of the window: three scans, then two,
+// the first of which repeats the data of the scan before it.
+function writeHourly(dir, dates) {
+  const scan = (stamp, version, items) => ({ stamp, version, houses: { [HORDE]: { name: 'Horde Auction House', items } } });
+  const stamp = (date, time) => `${date.replaceAll('-', '')}T${time}Z`;
+  const [first, second] = dates.slice(-2);
+  const days = [
+    [first, [scan(stamp(first, '0052'), 'a', { 14047: [3000, 3100, 9] }),
+      scan(stamp(first, '0152'), 'b', { 14047: [3000, 3150, 9], 7909: [9000, 9700, 4] }),
+      scan(stamp(first, '2352'), 'c', { 7909: [9000, 9800, 4] })]],
+    [second, [scan(stamp(second, '0052'), 'c', { 7909: [9000, 9800, 4] }),
+      scan(stamp(second, '0152'), 'd', { 14047: [3000, 3200, 9] })]],
+  ];
+  for (const [date, entries] of days) {
+    writeFileSync(hourlyFile(dir, date), gzipSync(JSON.stringify(hourlyOf(date, 'eu', entries))));
+  }
+  return [[stamp(first, '0052'), stamp(first, '0152'), stamp(first, '2352')], [stamp(second, '0152')]]
+    .map((stamps) => stamps.map(stampSeconds));
+}
+
 // The parts of Data.lua that the addon reads, from its text.
 function parseLua(text) {
   const list = (name) => {
@@ -69,6 +92,13 @@ function parseLua(text) {
     signals: {},
     houses: {},
   };
+  const scanDays = /^  scanDays = \{ (.*) \},$/m.exec(text);
+  if (scanDays) {
+    data.scanDays = list('scanDays');
+    data.scanField = /^  scanField = "(\w+)",$/m.exec(text)[1];
+    data.scanTimes = [.../^  scanTimes = \{ (.*) \},$/m.exec(text)[1].matchAll(/\{ ([\d, ]*) \}/g)]
+      .map((m) => m[1].split(', ').map(Number));
+  }
   for (const [, key, label] of text.matchAll(/^    \["([^"]+)"\] = \{ label = "([^"]*)", text = "[^"]*" \},$/gm)) {
     data.signals[key] = label;
   }
@@ -115,6 +145,9 @@ test('Data.lua holds the values the website shows', () => {
     const daily = join(tmp, 'data', 'daily', 'eu');
     mkdirSync(daily, { recursive: true });
     writeFixture(daily, dates);
+    const hourly = join(tmp, 'data', 'hourly', 'eu');
+    mkdirSync(hourly, { recursive: true });
+    const scanTimes = writeHourly(hourly, dates);
 
     // As the website's items.json: [id, name, localName, quality, classId, subclass, icon].
     writeFileSync(join(tmp, 'items.json'), JSON.stringify([
@@ -124,11 +157,22 @@ test('Data.lua holds the values the website shows', () => {
       [14048, 'Bolt of "Fine" Runecloth', null, 'POOR', 7, 'Cloth', 4],
       [18, 'Not Listed', null, 'EPIC', 2, 'Sword', 5],
       [19, null, null, null, null, null, null],
+      [20, 'Only In A Recipe', null, 'RARE', 7, 'Other', 6],
     ]));
+    // As the website's crafting.json. The second recipe makes no item.
+    writeFileSync(join(tmp, 'crafting.json'), JSON.stringify(craftingJson({
+      professions: [{ id: 197, name: 'Tailoring', icon: 136249 }, { id: 333, name: 'Enchanting', icon: null }],
+      recipes: [
+        { id: 502, name: 'Enchant Shield; "Lesser" Block', profession: 333, crafted: null, quantity: [1, 1],
+          reagents: [[20, 2], [14047, 1]], taughtBy: [21, 22], skill: 195, description: 'Adds "block".\nPermanently.' },
+        { id: 501, name: 'Bolt of Runecloth', profession: 197, crafted: 14048, quantity: [1, 2],
+          reagents: [[14047, 5]], taughtBy: [], skill: null, description: null },
+      ],
+    })));
 
     const run = (script, ...args) => execFileSync(process.execPath, [join(here, script), ...args], { encoding: 'utf8' });
     run('build-lua.mjs', '--region', 'eu', '--data', join(tmp, 'data'), '--out', join(tmp, 'Data.lua'),
-      '--names', join(tmp, 'items.json'), '--version', '2026-12-05');
+      '--names', join(tmp, 'items.json'), '--recipes', join(tmp, 'crafting.json'), '--version', '2026-12-05');
     run('build-site.mjs', '--data', join(tmp, 'data'), '--catalog', join(tmp, 'none.json.gz'),
       '--site', join(here, '..', 'site'), '--out', join(tmp, 'site'));
 
@@ -150,7 +194,7 @@ test('Data.lua holds the values the website shows', () => {
 
     assert.deepEqual(lua.days, meta.days);
     assert.deepEqual(lua.daySales, meta.sales);
-    assert.equal(lua.lastScan, LAST_SCAN);
+    assert.equal(lua.lastScan, Math.max(LAST_SCAN, scanTimes.at(-1).at(-1)));
     assert.deepEqual(lua.signals, Object.fromEntries(Object.entries(SIGNALS).map(([key, s]) => [key, s.label])));
     assert.deepEqual(Object.keys(lua.houses).sort(),
       ['111', String(HORDE), 'group:Alliance Auction House', 'group:Horde Auction House'].sort());
@@ -174,11 +218,28 @@ test('Data.lua holds the values the website shows', () => {
     }
     assert.deepEqual([...signals].sort(), ['steady', 'supply-up', 'thin']);
 
-    // The names of the listed items, and the qualities that are not Common.
-    // A quote is escaped for Lua.
-    assert.deepEqual(lua.names,
-      { 7909: 'Aquamarine', 12811: 'Righteous Orb', 14047: 'Runecloth', 14048: 'Bolt of \\"Fine\\" Runecloth' });
-    assert.deepEqual(lua.qualities, { 7909: 2, 14048: 0 });
+    // The names of the listed items and of those a recipe refers to, and
+    // the qualities that are not Common. A quote is escaped for Lua.
+    assert.deepEqual(lua.names, { 20: 'Only In A Recipe',
+      7909: 'Aquamarine', 12811: 'Righteous Orb', 14047: 'Runecloth', 14048: 'Bolt of \\"Fine\\" Runecloth' });
+    assert.deepEqual(lua.qualities, { 20: 3, 7909: 2, 14048: 0 });
+
+    // The recipes: "profession;crafted;min;max;skill;reagents;recipe items;name".
+    assert.deepEqual(lua.professions, { 197: '136249;Tailoring', 333: ';Enchanting' });
+    assert.deepEqual(lua.recipes, {
+      501: '197;14048;1;2;;14047,5;;Bolt of Runecloth',
+      502: '333;;1;1;195;20,2,14047,1;21,22;Enchant Shield; \\"Lesser\\" Block',
+    });
+    assert.deepEqual(lua.recipeTexts, { 502: 'Adds \\"block\\".\\nPermanently.' });
+
+    // One price per scan for the days with an hourly file: the days apart
+    // with ";", and no group has them.
+    assert.deepEqual(lua.scanDays, dates.slice(-2));
+    assert.equal(lua.scanField, 'median');
+    assert.deepEqual(lua.scanTimes, scanTimes);
+    assert.deepEqual(lua.houses[HORDE].scans, { 7909: ',9700,9800;', 14047: '3100,3150;3200' });
+    assert.equal(lua.houses['group:Horde Auction House'].scans, undefined);
+    assert.equal(lua.houses[111].scans, undefined);
 
     // The band of the chart: quantiles of the typical lowest listing.
     const stats = luaStats(lua, HORDE, 14047);
@@ -196,6 +257,12 @@ test('Data.lua holds the values the website shows', () => {
   }
 });
 
+test('the addon, its cache and the data packs are for the same client', () => {
+  const iface = (path) => /^## Interface: *(\S+)/m.exec(readFileSync(join(here, '..', 'addon', path), 'utf8'))?.[1];
+  assert.ok(iface('AuctionLedger/AuctionLedger.toc'));
+  assert.equal(iface('AuctionLedger_Cache/AuctionLedger_Cache.toc'), iface('AuctionLedger/AuctionLedger.toc'));
+});
+
 test('an aggregate without lastScan gives the end of its day', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'build-lua-'));
   try {
@@ -210,6 +277,8 @@ test('an aggregate without lastScan gives the end of its day', () => {
       '--out', join(tmp, 'Data.lua')], { encoding: 'utf8' });
     const lua = parseLua(readFileSync(join(tmp, 'Data.lua'), 'utf8'));
     assert.equal(lua.names, undefined);
+    assert.equal(lua.recipes, undefined);
+    assert.equal(lua.scanDays, undefined);
     assert.equal(lua.lastScan, Date.parse(`${dates.at(-2)}T00:00:00Z`) / 1000);
     assert.deepEqual(luaSeries(lua, HORDE, 14047, 'sale').filter((v) => v != null), [18]);
   } finally {

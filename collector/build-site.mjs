@@ -6,10 +6,8 @@
 //                                    whether tooltips and crafting.json exist
 // <out>/data/tooltips/<n>.json       { itemId: lines } for item ids with id % BUCKETS == n,
 //                                    lines as in lib/tooltip.mjs
-// <out>/data/crafting.json           { professions: [[id, name, icon]],
-//                                      recipes: [[id, name, professionId, craftedId, minQty, maxQty,
-//                                                 [reagentId, qty, ...], [recipeItemId, ...], skill,
-//                                                 description]] }
+// <out>/data/crafting.json           the professions and their recipes (craftingJson in
+//                                    lib/crafting.mjs)
 // <out>/data/<region>/meta.json      window days, scans per day and whether each day has sales
 //                                    estimates (lib/market.mjs), houses (with their ruleset,
 //                                    lib/houses.mjs, in RULESET_HOUSES order), item classes
@@ -35,7 +33,7 @@ import { gunzipSync } from 'node:zlib';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
 import { marketStats, roundMarket } from './lib/market.mjs';
 import { median } from './lib/stats.mjs';
-import { recipeItemIds } from './lib/crafting.mjs';
+import { craftingJson, recipeItemIds } from './lib/crafting.mjs';
 import { RULESET_HOUSES, rulesetOf } from './lib/houses.mjs';
 import { SERIES, loadWindow } from './lib/window.mjs';
 
@@ -72,13 +70,7 @@ if (tooltips) {
   buckets.forEach((bucket, n) => writeJson(join(args.out, 'data', 'tooltips', `${n}.json`), bucket));
 }
 if (crafting) {
-  writeJson(join(args.out, 'data', 'crafting.json'), {
-    professions: crafting.professions.map((p) => [p.id, p.name, p.icon]),
-    recipes: crafting.recipes.map((r) => [
-      r.id, r.name, r.profession, r.crafted, r.quantity[0], r.quantity[1],
-      r.reagents.flat(), r.taughtBy, r.skill, r.description,
-    ]),
-  });
+  writeJson(join(args.out, 'data', 'crafting.json'), craftingJson(crafting));
 }
 
 const dates = windowDays();

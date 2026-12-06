@@ -5,7 +5,7 @@ Auction house price history for World of Warcraft: Forever, as an in-game addon 
 - **Addon:** prices in item tooltips, a Ledger window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/wow-auction-ledger/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
-Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon gets its prices from a data pack: one per region (EU, US, KR, TW), published daily.
+Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days, with hourly prices for the last 7 of them. The addon gets its prices from a data pack: one per region (EU, US, KR, TW), published daily.
 
 Data source: Blizzard Entertainment. Auction Ledger is not affiliated with or endorsed by Blizzard Entertainment. See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
 
@@ -13,11 +13,11 @@ Data source: Blizzard Entertainment. Auction Ledger is not affiliated with or en
 
 The addon comes in two parts, both in the [latest release](https://github.com/flisnes/wow-auction-ledger/releases/latest):
 
-- `AuctionLedger-<version>.zip`: the addon itself. It changes only when the addon does.
+- `AuctionLedger-<version>.zip`: the addon itself, in two folders: `AuctionLedger` and `AuctionLedger_Cache`, the storage for kept hourly prices (see below). It changes only when the addon does.
 - `AuctionLedger_Data_<region>-<date>.zip`: the prices of one region (`EU`, `US`, `KR` or `TW`). A new one comes out every day.
 
 1. Download the addon and the data pack of your region.
-2. Extract both into `<WoW folder>\_forever_\Interface\AddOns`, so that the folders `AddOns\AuctionLedger` and, for example, `AddOns\AuctionLedger_Data_EU` exist.
+2. Extract both into `<WoW folder>\_forever_\Interface\AddOns`, so that the folders `AddOns\AuctionLedger`, `AddOns\AuctionLedger_Cache` and, for example, `AddOns\AuctionLedger_Data_EU` exist.
 3. Restart the game, or type `/reload` if it is running.
 
 The addon loads the data pack of the region you play in. Without it, the trade log and the vendor price marks still work, and the addon says which data pack to install.
@@ -28,15 +28,18 @@ To get fresh prices, replace the data pack with the newest one, and the addon wh
 .\tools\update-addon.ps1 -AddOnsPath "<WoW folder>\_forever_\Interface\AddOns" -Region eu
 ```
 
-Your settings and trade log are kept in the game's saved variables and survive updates. The addon hides prices older than 30 days, so a data pack that is not updated gradually shows less data.
+Your settings, your trade log and the hourly prices you keep are in the game's saved variables and survive updates. The addon hides prices older than 30 days, so a data pack that is not updated gradually shows less data.
 
 ## Using the addon
 
 - **Tooltips:** every item tooltip shows the latest daily median and the 7-day and 29-day averages, and names the auction house the prices are from.
 - **Ledger window:** `/ledger` opens a window that works anywhere, with the tabs Item, Trades and Settings. The Item tab shows what an item usually costs, what it sells for, how many sell a day, where the market is going, and a chart of the lowest listing, the sale price and the units sold. To pick an item, type in the search box, shift-click the item while the window is open, or bind a key that opens the window for the item under the mouse (in the settings, or in the game's key bindings under "Auction Ledger"). The items you looked at are listed at the left, and Watch keeps one at the top of that list.
+- **Crafting:** an item that recipes refer to gets a row of views above the chart. "Crafting" shows the recipe that makes the item: how it is learned (a trainer, or the pattern, plans or formula), the materials with the price of one and of all of them, the cost to craft, how that compares with the item's own price, and how many of the item sell a day. For a pattern, plans or formula the view is called "Teaches" and shows the recipe it teaches. "Used in" lists the recipes the item is a material of, with their profession, how many they need and the price of what they make; the mouse wheel scrolls the list. Every item in these views opens that item, a recipe in the list opens the item it makes on its crafting view, and "Back" returns the way you came. A recipe that makes no item, such as an enchantment, is shown in the item's place. Prices are those of the house shown, as on the website: what units sold for in the last 7 days, or the latest daily median for an item with no sales seen. Materials that vendors sell can cost less there.
+- **Hourly prices:** the chart's choices "7 days" and "29 days" show one value per day, and "Hourly" shows one price per hour for the last 7 days: the median price of each scan. The data pack has no hourly prices older than that. With "Keep the hourly prices for a month" in the settings, the addon saves the hourly prices of your auction house each time you log in with a newer data pack, until they are 30 days old, and the chart gets a second hourly choice for all of them. This takes about 20 to 30 MB of memory and disk space for each auction house you use, and makes logging in and out slower, so it is off by default. Days without an update of the data pack stay daily if more than a week passes between two updates. Turning the setting off deletes the saved prices.
 - **Search:** the search box of the Ledger window lists, as you type, the items that have every typed word in their English name, in any order and also as part of a word: `dyn sol` finds Solid Dynamite. An item id works too, and a shift-click on an item with the cursor in the box puts its name there. Click an item, or press Enter for the marked one; the arrow keys and the mouse wheel move through the list, and Esc clears the search.
 - **Comparing houses:** the buttons Alliance, Horde and Blackwater in the Ledger window show the item in another house of your ruleset. This does not change the tooltips.
 - **Age of the prices:** the Ledger window tells how old its newest prices are. The text turns amber when a newer data pack is out and red when the data is more than two days old.
+- **At an auctioneer:** while the auction house is open, the Ledger window says "Connected" in place of the age. It then asks the auction house for the auctions of each item you open in the window, and the chart ends with a green point "Now": the cheapest auction with a buyout price, over all variants of the item. The refresh button beside "Connected" reads the price again, and spins while it does. The same is read for every item you open in the auction house window itself. At an Alliance or Horde auctioneer the price counts for that faction's house of your ruleset, at any other auctioneer for the Blackwater house. The addon remembers these prices: away from the auctioneer the chart ends with the point "Seen" and the window tells how long ago that was, until the data pack has a newer scan.
 - **Auction house window:** the item you select or put in the sell slot shows its price history with a chart.
 - **Ledger tab:** the auction house window gets a Ledger tab with the trade log and the settings.
 - **Trade log:** purchases and sales are recorded when you collect their mail from the mailbox, with totals per item, per category and overall, for one character or all of them. A sale counts with its proceeds after the auction house cut. Deposits and vendor sales are not tracked.
@@ -76,9 +79,9 @@ The website lists the items of one auction house with the typical lowest listing
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, builds a data pack per region, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days), builds a data pack per region, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
 
-A data pack is a load-on-demand addon, `AuctionLedger_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `AuctionLedger`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag.
+A data pack is a load-on-demand addon, `AuctionLedger_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `AuctionLedger`, which loads the pack of the player's region at login. `AuctionLedger_Cache` is a third load-on-demand addon without code: its saved variables hold the kept hourly prices, apart from the settings and the trade log, and the game reads and writes that file only while the setting is on. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag.
 
 | Folder | Content |
 |---|---|

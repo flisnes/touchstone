@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { linkRecipeItems, parseRecipe, recipeItemIds } from './crafting.mjs';
+import { gzipSync } from 'node:zlib';
+import { craftingJson, linkRecipeItems, parseRecipe, readRecipes, recipeItemIds } from './crafting.mjs';
 
 const TAILORING = 197;
 const ENCHANTING = 333;
@@ -79,4 +83,39 @@ test('reagents decide between recipes that craft the same item', () => {
 test('recipeItemIds collects crafted items, reagents and recipe items', () => {
   const r = { ...recipe(1, 'X', 1, 5, [[6, 2], [7, 1]]), taughtBy: [8] };
   assert.deepEqual([...recipeItemIds([r])].sort(), [5, 6, 7, 8]);
+});
+
+test('readRecipes reads the catalog file and crafting.json of the website alike', () => {
+  const crafting = {
+    professions: [{ id: TAILORING, name: 'Tailoring', icon: 136249 }, { id: ENCHANTING, name: 'Enchanting', icon: null }],
+    recipes: linkRecipeItems([
+      { ...recipe(2359, 'Bolt of Linen Cloth', TAILORING, 2996, [[2589, 2]]), quantity: [1, 3] },
+      { ...recipe(7660, 'Enchant Shield - Stamina', ENCHANTING, null, [[11083, 1], [10940, 4]]), description: 'More Stamina.' },
+    ], new Map([[11224, recipeItem('Formula: Enchant Shield - Stamina', ENCHANTING, 210)]])),
+  };
+  const expected = {
+    professions: crafting.professions,
+    recipes: [
+      { id: 2359, name: 'Bolt of Linen Cloth', profession: TAILORING, crafted: 2996, quantity: [1, 3],
+        reagents: [[2589, 2]], taughtBy: [], skill: null, description: null },
+      { id: 7660, name: 'Enchant Shield - Stamina', profession: ENCHANTING, crafted: null, quantity: [1, 1],
+        reagents: [[11083, 1], [10940, 4]], taughtBy: [11224], skill: 210, description: 'More Stamina.' },
+    ],
+  };
+  const tmp = mkdtempSync(join(tmpdir(), 'crafting-'));
+  try {
+    writeFileSync(join(tmp, 'crafting.json'), JSON.stringify(craftingJson(crafting)));
+    assert.deepEqual(readRecipes(join(tmp, 'crafting.json')), expected);
+
+    writeFileSync(join(tmp, 'catalog.json.gz'), gzipSync(JSON.stringify({ region: 'eu', items: {}, crafting })));
+    const fromCatalog = readRecipes(join(tmp, 'catalog.json.gz'));
+    assert.deepEqual(fromCatalog.recipes.map(({ category, ...r }) => r), expected.recipes);
+    assert.deepEqual(fromCatalog.professions, expected.professions);
+
+    // A catalog written without recipes, and the website's item list.
+    writeFileSync(join(tmp, 'items.json'), JSON.stringify([[2589, 'Linen Cloth']]));
+    assert.equal(readRecipes(join(tmp, 'items.json')), null);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

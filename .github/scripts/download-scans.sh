@@ -3,6 +3,9 @@
 # Downloads the region's scans from the "scans-<region>" release into <dir>,
 # skipping today and days that already have a daily aggregate in data/daily,
 # unless BACKFILL is "true", plus the last scan before each day downloaded.
+# A day of the last HOURLY_DAYS days (default 7, as in collector/lib/hourly.mjs)
+# is also downloaded if it has no hourly prices in data/hourly, which
+# aggregate.mjs then writes.
 # Needs GH_REPO and GH_TOKEN.
 set -euo pipefail
 
@@ -16,6 +19,8 @@ if ! release_id=$(gh api "repos/${GH_REPO}/releases/tags/scans-${region}" --jq .
 fi
 
 today=$(date -u +%Y%m%d)
+hourly_days=${HOURLY_DAYS:-7}
+hourly_oldest=$(date -u -d "${hourly_days} days ago" +%Y%m%d)
 # A day's sales are counted from the last scan of the day before, so that
 # scan is downloaded too. Names sort by time.
 patterns=()
@@ -27,7 +32,12 @@ while read -r name; do
   prev=$name
   [ "$day" = "$today" ] && continue
   daily="data/daily/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
-  [ "${BACKFILL:-}" != true ] && [ -f "$daily" ] && continue
+  hourly="data/hourly/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
+  if [ "${BACKFILL:-}" != true ] && [ -f "$daily" ]; then
+    if [ "$hourly_days" -le 0 ] || [[ "$day" < "$hourly_oldest" ]] || [ -f "$hourly" ]; then
+      continue
+    fi
+  fi
   prev_stamp=${prev_name#scan-"${region}"-}
   if [ -n "$prev_name" ] && [ "${prev_stamp:0:8}" != "$day" ] && [ "${patterns[*]: -1}" != "$prev_name" ]; then
     patterns+=(--pattern "$prev_name")

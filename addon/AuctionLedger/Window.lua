@@ -11,11 +11,17 @@
 -- (Chart.lua). Every figure is read from the data by name; the statistics are
 -- computed by the collector, as for the website.
 --
+-- An item that recipes refer to has a row of views above the chart: its
+-- prices, the recipes that make it or that it teaches with the cost of their
+-- materials, and the recipes it is a material of (Crafting.lua). The items in
+-- those lead on to their own page, and "Back" returns the way that was come.
+-- A recipe that makes no item (an enchantment) is shown in the item's place.
+--
 -- Saved variables:
 --   db.window     = { point, relativePoint, x, y }, where the window was left
 --   db.watch      = { itemId, ... }, the watchlist in its order
 --   db.recent     = { itemId, ... }, the items viewed, the latest first
---   db.chartRange = 7 or "scans"; nil for every day of the data
+--   db.chartRange = 7, "scans" (hourly) or "scans-all"; nil for every day of the data
 local _, ns = ...
 
 local db
@@ -25,8 +31,10 @@ local RAIL_WIDTH = 180
 local PAD = 8
 local ROW_HEIGHT = 34
 local MAX_RECENT = 12
+local MAX_TRAIL = 20                -- steps that "Back" remembers
 local MAX_RESULTS = 200             -- of a search: the list scrolls through them
 local TILE_HEIGHT = 64
+local VIEW_ROW = 26                 -- the row of views, for an item that recipes refer to
 local FRESH_AGE, STALE_AGE = 26 * 3600, 54 * 3600   -- a release a day: older data has an update waiting
 
 local GOLD = { 1, 0.82, 0 }
@@ -44,8 +52,12 @@ local ARROW_DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12:0:3|t"
 
 local window                        -- made when first shown
 -- itemId, house: what the Item tab shows. pick, first: the marked search
--- result and the first one in sight.
-local state = { tab = "item" }
+-- result and the first one in sight. view: "craft" or "used" for those views
+-- of an item, which an item without them does not change; recipeIndex: which
+-- of the item's recipes is shown; recipeId: a recipe shown in the item's
+-- place; trail: where "Back" leads, as { itemId, view, recipeIndex, recipeId }
+-- per step.
+local state = { tab = "item", trail = {} }
 
 local function hex(color)
 	return format("|cff%02x%02x%02x", math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5),
@@ -153,24 +165,52 @@ local function flatButton(parent, label, width, height, onClick)
 	return button
 end
 
---------------------------------------------------------------------------
--- The age of the prices
+-- For Crafting.lua, which builds its parts of the window from the same pieces.
+ns.ui = { fill = fill, outline = outline, text = text, flatButton = flatButton, itemInfo = itemInfo,
+	GOLD = GOLD, WHITE = WHITE, GRAY = GRAY, GREEN = GREEN, AMBER = AMBER }
 
--- The text, colour and explanation of the pill for the prices on screen: the
--- newest scan in the data. A release comes out daily, so data older than a
--- day and some hours has an update waiting.
+--------------------------------------------------------------------------
+-- The status pill
+
+-- The pill tells how new the newest price on screen is. Returns its text and
+-- colour, and for its mouseover a heading, a line and an explanation.
+--   At an auctioneer: "Connected". The price of the item shown is then read
+--   from the auction house (Live.lua).
+--   Away, for an item with a price read at an auctioneer that is newer than
+--   the data: how long ago it was seen.
+--   Otherwise the age of the newest scan in the data. A release comes out
+--   daily, so data older than a day and some hours has an update waiting.
 local function pillState()
+	local live = ns.live
+	local house = state.house or ns.house.key()
+	local connected = live.connected()
+	if connected then
+		local status = live.status(state.itemId)
+		local label = status == "reading" and "Connected, reading the price"
+			or status == "none" and "Connected, none for sale" or "Connected"
+		local help = connected ~= house and "The window shows another house than the auctioneer's, so it has no price from now."
+			or status == "none" and "The item has no auction with a buyout price now."
+			or "The chart ends with the cheapest auction now. The button beside this reads it again."
+		return label, GREEN, "The auction house is open", ns.house.label(connected) or "", help
+	end
+	local price, seen = live.reading(state.itemId, house)
+	if price then
+		return "Seen in AH " .. ageText(time() - seen) .. " ago", WHITE, "Cheapest auction when you last looked",
+			ns.formatMoney(price) .. ", " .. date("%d %b %H:%M", seen),
+			"Read at an auctioneer. It is kept until the price data has a newer scan."
+	end
 	local last = ns.prices.lastScan()
 	if not last then return nil end
 	local age = time() - last
 	local textNow = "Prices " .. ageText(age) .. " old"
 	local pack = ns.prices.pack() or "the data pack"
+	local title, detail = "Newest scan in the data pack", date("%d %b %H:%M", last)
 	if age > STALE_AGE then
-		return textNow .. ", update the data", RED, "A data pack with newer prices comes out every day. Update " .. pack .. " to get it."
+		return textNow .. ", update the data", RED, title, detail, "A data pack with newer prices comes out every day. Update " .. pack .. " to get it."
 	elseif age > FRESH_AGE then
-		return textNow .. ", newer prices out", AMBER, "A data pack with newer prices is out. Update " .. pack .. " to get it."
+		return textNow .. ", newer prices out", AMBER, title, detail, "A data pack with newer prices is out. Update " .. pack .. " to get it."
 	end
-	return textNow, WHITE, "The next data pack comes out about an hour after midnight UTC."
+	return textNow, WHITE, title, detail, "The next data pack comes out about an hour after midnight UTC."
 end
 
 local function createPill(parent)
@@ -182,20 +222,19 @@ local function createPill(parent)
 	pill.label:SetPoint("CENTER")
 	pill:EnableMouse(true)
 	pill:SetScript("OnEnter", function(self)
-		local last = ns.prices.lastScan()
-		if not last then return end
+		if not self.title then return end
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-		GameTooltip:AddLine("Newest scan in the data pack")
-		GameTooltip:AddLine(date("%d %b %H:%M", last), 1, 1, 1)
+		GameTooltip:AddLine(self.title)
+		if self.detail ~= "" then GameTooltip:AddLine(self.detail, 1, 1, 1) end
 		if self.help then GameTooltip:AddLine(self.help, 0.6, 0.6, 0.6, true) end
 		GameTooltip:Show()
 	end)
 	pill:SetScript("OnLeave", GameTooltip_Hide)
 	pill.update = function()
-		local label, color, help = pillState()
+		local label, color, title, detail, help = pillState()
 		pill:SetShown(label ~= nil)
 		if not label then return end
-		pill.help = help
+		pill.title, pill.detail, pill.help = title, detail, help
 		pill.label:SetText(label)
 		pill.label:SetTextColor(color[1], color[2], color[3])
 		for _, edge in ipairs(pill.edges) do
@@ -204,6 +243,60 @@ local function createPill(parent)
 		pill:SetWidth((tonumber((pill.label:GetStringWidth())) or 120) + 20)
 	end
 	return pill
+end
+
+-- The button beside the pill that reads the price of the item shown from the
+-- auction house again: the game's refresh icon, which turns green and spins
+-- while the price is being read.
+local REFRESH_ATLAS, REFRESH_TEXTURE = "UI-RefreshButton", "Interface\\Buttons\\UI-RefreshButton"
+
+local function createRefresh(parent, onClick)
+	local button = CreateFrame("Button", nil, parent)
+	button:SetSize(20, 20)
+	local function icon(layer)
+		local texture = button:CreateTexture(nil, layer)
+		texture:SetPoint("CENTER")
+		texture:SetSize(16, 16)
+		local hasAtlas = texture.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(REFRESH_ATLAS)
+		if hasAtlas then texture:SetAtlas(REFRESH_ATLAS) else texture:SetTexture(REFRESH_TEXTURE) end
+		return texture
+	end
+	button.icon = icon("ARTWORK")
+	button.glow = icon("HIGHLIGHT")
+	button.glow:SetBlendMode("ADD")
+	button.glow:SetAlpha(0.5)
+	button:SetScript("OnClick", function()
+		if not button.busy then onClick() end
+	end)
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+		GameTooltip:AddLine(self.busy and "Reading the price" or "Read the price again")
+		GameTooltip:AddLine("The cheapest auction of this item, from the auction house.", 0.6, 0.6, 0.6, true)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", GameTooltip_Hide)
+	local angle = 0
+	local function spin(_, seconds)
+		angle = (angle - (seconds or 0) * 2 * math.pi) % (2 * math.pi)   -- a turn a second
+		button.icon:SetRotation(angle)
+	end
+	button.setBusy = function(busy)
+		busy = busy and true or false
+		if busy == button.busy then return end
+		button.busy = busy
+		button.glow:SetShown(not busy)
+		if busy then
+			button.icon:SetVertexColor(GREEN[1], GREEN[2], GREEN[3])
+			button:SetScript("OnUpdate", spin)
+		else
+			angle = 0
+			button.icon:SetVertexColor(1, 1, 1)
+			button.icon:SetRotation(0)
+			button:SetScript("OnUpdate", nil)
+		end
+	end
+	button.busy = false
+	return button
 end
 
 --------------------------------------------------------------------------
@@ -589,6 +682,22 @@ local function createMain(page)
 	main.name:SetPoint("TOPLEFT", PAD + 44, -PAD)
 	main.pill = createPill(body)
 	main.pill:SetPoint("TOPRIGHT", -PAD, -PAD + 1)
+	main.reload = createRefresh(body, function()
+		ns.live.request(state.itemId, true)
+		main.updateStatus()
+	end)
+	main.reload:SetPoint("RIGHT", main.pill, "LEFT", -4, 0)
+	-- The pill and the button beside it, which is there at an auctioneer whose
+	-- house is the one shown. The name ends where they begin.
+	main.updateStatus = function()
+		main.pill.update()
+		local live = ns.live
+		local connected = live.connected()
+		local shown = connected ~= nil and connected == (state.house or ns.house.key())
+		main.reload:SetShown(shown)
+		main.reload.setBusy(shown and live.status(state.itemId) == "reading")
+		main.name:SetWidth(math.max(inner - 44 - main.pill:GetWidth() - 8 - (shown and 24 or 0), 60))
+	end
 
 	main.houses = {}
 	for i = 1, 3 do
@@ -630,24 +739,84 @@ local function createMain(page)
 	main.verdict:SetWidth(inner)
 	if main.verdict.SetWordWrap then main.verdict:SetWordWrap(true) end
 
-	local headTop = PAD + 48 + TILE_HEIGHT + 8 + 30
+	-- Below the sentence: the row of views if the item has any, then the view.
+	main.headTop = PAD + 48 + TILE_HEIGHT + 8 + 30
+	main.views = {}
+	for i, view in ipairs({ "prices", "craft", "used" }) do
+		local button = flatButton(body, "", 60, 20, function(self)
+			state.view = self.view
+			ns.window.refresh()
+		end)
+		button.view = view
+		main.views[i] = button
+	end
+	main.back = flatButton(body, "", 60, 20, function() ns.window.back() end)
+	main.craft = ns.crafting.createCard(body, inner)
+	main.used = ns.crafting.createUsedIn(body, inner)
+
 	main.chartHead = CreateFrame("Frame", nil, body)
-	main.chartHead:SetPoint("TOPLEFT", PAD, -headTop)
 	main.chartHead:SetSize(inner, 18)
 	main.legend = {}
 	main.ranges = {}
 	main.chart = ns.chart.create(body)
 	main.chart:SetPoint("BOTTOMLEFT", PAD, PAD)
-	main.chartHeight = main:GetHeight() - headTop - 18 - 6 - PAD
+
+	-- A recipe that makes no item takes the place of the item.
+	local page = CreateFrame("Frame", nil, main)
+	page:SetAllPoints()
+	page:Hide()
+	page.back = flatButton(page, "", 60, 20, function() ns.window.back() end)
+	page.back:SetPoint("TOPLEFT", PAD, -PAD)
+	page.house = text(page, "GameFontDisableSmall", "RIGHT")
+	page.house:SetPoint("TOPRIGHT", -PAD, -PAD - 4)
+	page.card = ns.crafting.createCard(page, inner)
+	page.card:SetPoint("TOPLEFT", PAD, -PAD - 30)
+	main.recipePage = page
 	return main
 end
 
+-- "< Back to Linen Cloth" on a button, or "< Back" where that is too wide.
+local function setBack(button, room)
+	local step = state.trail[#state.trail]
+	button:SetShown(step ~= nil)
+	if not step then return end
+	local name = step.itemId and itemInfo(step.itemId)
+	button.label:SetText(name and "< Back to " .. name or "< Back")
+	local width = (tonumber((button.label:GetStringWidth())) or 40) + 16
+	if width > room then
+		button.label:SetText("< Back")
+		width = (tonumber((button.label:GetStringWidth())) or 40) + 16
+	end
+	button:SetWidth(width)
+end
+
+local function drawRecipePage(main, recipe)
+	local page = main.recipePage
+	local house = state.house or ns.house.key()
+	setBack(page.back, main.inner - 200)
+	page.house:SetText("Prices of " .. (ns.house.label(house) or "this auction house"))
+	page.card.set(recipe, { house = house, height = main:GetHeight() - 2 * PAD - 30 })
+end
+
 -- The choices of days for the chart: the last week, every day of the data,
--- and in a development build one price per scan.
+-- the hourly prices of the last days, and all hourly prices where the house
+-- shown has more of them (kept hourly prices, see the settings).
 local function drawRanges(main, spec)
 	local options = { { 7, "7 days" }, { nil, #ns.prices.days() .. " days" } }
-	if ns.prices.hasScans() then options[3] = { "scans", "Per scan" } end
-	local current = spec.perScan and "scans" or db.chartRange ~= "scans" and db.chartRange or nil
+	local house = state.house
+	if ns.prices.hasScans(house) then
+		local days = ns.prices.scanDays(house)
+		options[3] = { "scans", "Hourly" }
+		if days > ns.chart.HOURLY_RANGE_DAYS + 1 then
+			options[3] = { "scans", "Hourly, " .. ns.chart.HOURLY_RANGE_DAYS .. " days" }
+			options[4] = { "scans-all", "Hourly, " .. days .. " days" }
+		end
+	end
+	local current = spec.perScan and spec.range or tonumber(db.chartRange)
+	if spec.perScan and not options[4] then current = "scans" end
+	for i = #options + 1, #main.ranges do
+		main.ranges[i]:Hide()
+	end
 	local right = 0
 	for i = #options, 1, -1 do
 		local option = options[i]
@@ -674,10 +843,15 @@ drawItem = function()
 	local main = window.main
 	local itemId = state.itemId
 	local loaded = ns.prices.loaded()
-	main.body:SetShown(loaded and itemId ~= nil)
-	main.empty:SetShown(not (loaded and itemId))
+	local recipe = loaded and state.recipeId and ns.recipes.get(state.recipeId) or nil
+	main.body:SetShown(loaded and itemId ~= nil and not recipe)
+	main.recipePage:SetShown(recipe ~= nil)
+	main.empty:SetShown(not recipe and not (loaded and itemId))
 	if not loaded then
 		main.empty:SetText(ns.prices.problem() or "No price data is loaded.")
+		return
+	elseif recipe then
+		drawRecipePage(main, recipe)
 		return
 	elseif not itemId then
 		main.empty:SetText("Type an item's name or id at the left, shift-click an item, or point at one and press the key set in the settings.")
@@ -685,12 +859,18 @@ drawItem = function()
 	end
 
 	local house = state.house or ns.house.key()
+	-- At an auctioneer, the item's price is read from the auction house once
+	-- for each time the item is opened. The answer draws the item again.
+	local live = ns.live
+	if live.connected() == house and state.liveAsked ~= itemId then
+		state.liveAsked = itemId
+		live.request(itemId)
+	end
 	local name, color, icon = itemInfo(itemId)
 	main.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 	main.name:SetText(name or ("Item " .. itemId))
 	main.name:SetTextColor(color[1], color[2], color[3])
-	main.pill.update()
-	main.name:SetWidth(math.max(main.inner - 44 - main.pill:GetWidth() - 8, 60))
+	main.updateStatus()
 
 	local columns, rules = ns.house.columns()
 	local x = PAD + 44
@@ -753,11 +933,75 @@ drawItem = function()
 	local verdict = low and verdictText(low, stats)
 	main.verdict:SetText(verdict or "")
 
-	local spec = ns.chart.itemSpec(itemId, house, db.chartRange)
-		or { n = 0, lines = {}, labels = {}, emptyText = "This auction house has no price history for the item." }
+	-- The views the item has. One that it lacks gives way to the prices.
+	local made, crafts = ns.recipes.of(itemId)
+	local usedIn = ns.recipes.usedIn(itemId)
+	local has = { prices = true, craft = #made > 0, used = #usedIn > 0 }
+	local view = state.view and has[state.view] and state.view or "prices"
+	local hasViews = has.craft or has.used
+	local labels = { prices = "Prices", used = "Used in " .. #usedIn,
+		craft = (crafts > 0 and "Crafting" or "Teaches") .. (#made > 1 and " (" .. #made .. ")" or "") }
+	local x = PAD
+	for _, button in ipairs(main.views) do
+		local shown = hasViews and has[button.view]
+		button:SetShown(shown)
+		if shown then
+			button.label:SetText(labels[button.view])
+			button:SetWidth((tonumber((button.label:GetStringWidth())) or 40) + 18)
+			button:ClearAllPoints()
+			button:SetPoint("TOPLEFT", x, -main.headTop)
+			button.setSelected(button.view == view)
+			x = x + button:GetWidth() + 2
+		end
+	end
+	main.view = view
+	setBack(main.back, hasViews and main.inner - x or 0)
+	main.back:ClearAllPoints()
+	main.back:SetPoint("TOPRIGHT", -PAD, -main.headTop)
+	if not hasViews then main.back:Hide() end
+
+	local top = main.headTop + (hasViews and VIEW_ROW or 0)
+	local room = main:GetHeight() - top - PAD
+	main.chartHead:SetShown(view == "prices")
+	main.chart:SetShown(view == "prices")
+	main.craft:SetShown(view == "craft")
+	main.used:SetShown(view == "used")
+	if view == "craft" then
+		local index = clamp(state.recipeIndex or 1, 1, #made)
+		main.craft:ClearAllPoints()
+		main.craft:SetPoint("TOPLEFT", PAD, -top)
+		main.craft.set(made[index], { house = house, current = itemId, height = room, index = index, count = #made,
+			onPage = function(step)
+				state.recipeIndex = (index - 1 + step) % #made + 1
+				ns.window.refresh()
+			end })
+		return
+	elseif view == "used" then
+		main.used:ClearAllPoints()
+		main.used:SetPoint("TOPLEFT", PAD, -top)
+		main.used.set(itemId, house, room)
+		return
+	end
+	main.chartHead:ClearAllPoints()
+	main.chartHead:SetPoint("TOPLEFT", PAD, -top)
+
+	-- The newest price is the cheapest auction read at the auctioneer, if any.
+	local seenPrice, seenAt, isNow = live.reading(itemId, house)
+	local spec = ns.chart.itemSpec(itemId, house, db.chartRange, seenPrice, seenAt)
+	if spec and seenPrice then
+		spec.liveLabel = isNow and "Now" or "Seen"
+		spec.liveTitle = function()
+			return isNow and "Now" or "Seen " .. ageText(time() - seenAt) .. " ago"
+		end
+	end
+	local noHistory = "This auction house has no price history for the item."
+	if seenPrice then
+		noHistory = noHistory .. format(" The cheapest auction %s costs %s.", isNow and "now" or "you saw", ns.formatMoney(seenPrice))
+	end
+	spec = spec or { n = 0, lines = {}, labels = {}, emptyText = noHistory }
 	drawLegend(main, spec.n > 0 and spec or nil)
 	drawRanges(main, spec)
-	ns.chart.draw(main.chart, spec, main.inner, main.chartHeight)
+	ns.chart.draw(main.chart, spec, main.inner, room - 18 - 6)
 end
 
 --------------------------------------------------------------------------
@@ -851,7 +1095,7 @@ local function createWindow()
 			drawItem()
 			drawRail()
 		else
-			f.main.pill.update()
+			f.main.updateStatus()
 		end
 	end)
 	f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
@@ -859,6 +1103,8 @@ local function createWindow()
 	-- A house chosen to compare and a search are for one look at the window.
 	f:SetScript("OnHide", function()
 		state.house = nil
+		state.recipeId = nil
+		state.trail = {}
 		f.rail.search:SetText("")
 	end)
 	f:Hide()
@@ -871,6 +1117,20 @@ local function show(tab)
 	selectTab(tab or state.tab)
 	window:Show()
 	if window.Raise then window:Raise() end
+end
+
+-- Shows an item. options: recipeIndex (which of its recipes the crafting
+-- view shows), recipeId (a recipe to show in the item's place) and trail (the
+-- way back). Without a trail the way back ends here: an item opened from
+-- anywhere but a recipe starts anew.
+local function open(itemId, options)
+	options = options or {}
+	state.itemId = itemId
+	state.liveAsked = nil
+	state.recipeIndex, state.recipeId = options.recipeIndex, options.recipeId
+	state.trail = options.trail or {}
+	if itemId then remember(itemId) end
+	show("item")
 end
 
 ns.window = {
@@ -889,9 +1149,42 @@ ns.window = {
 	end,
 	showItem = function(itemId)
 		if not db then return end
-		state.itemId = itemId
-		remember(itemId)
-		show("item")
+		open(itemId)
+	end,
+	-- From an item or a recipe on to an item in it, or with a recipe id on to
+	-- that recipe: on the item it makes, with the recipe in view, or for a
+	-- recipe that makes no item on the recipe in the item's place. "Back"
+	-- then returns to where this was called from.
+	follow = function(itemId, recipeId)
+		if not db then return end
+		local recipe = recipeId and ns.recipes.get(recipeId)
+		if recipeId and not recipe then return end
+		local trail = state.trail
+		trail[#trail + 1] = { itemId = state.itemId, view = state.view, recipeIndex = state.recipeIndex, recipeId = state.recipeId }
+		if #trail > MAX_TRAIL then table.remove(trail, 1) end
+		if recipe and not recipe.crafted then
+			open(state.itemId, { recipeId = recipeId, recipeIndex = state.recipeIndex, trail = trail })
+		elseif recipe then
+			state.view = "craft"
+			open(recipe.crafted, { recipeIndex = indexOf((ns.recipes.of(recipe.crafted)), recipe), trail = trail })
+		else
+			open(itemId, { trail = trail })
+		end
+	end,
+	showRecipe = function(recipeId) ns.window.follow(nil, recipeId) end,
+	-- Returns to where the last follow was called from.
+	back = function()
+		local trail = state.trail
+		local step = table.remove(trail)
+		if not step or not db then return end
+		state.view = step.view
+		open(step.itemId, { recipeIndex = step.recipeIndex, recipeId = step.recipeId, trail = trail })
+	end,
+	-- Called by Live.lua: a price of the item was read from the auction
+	-- house, or with nil the auction house was opened or closed.
+	liveChanged = function(itemId)
+		if itemId == nil then state.liveAsked = nil end
+		if itemId == nil or itemId == state.itemId then ns.window.refresh() end
 	end,
 	-- Opens the window on the item that text names, or with text in the
 	-- search box when several items or none have it in their name.

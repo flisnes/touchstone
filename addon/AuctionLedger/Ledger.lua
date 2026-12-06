@@ -79,6 +79,15 @@ local function createSettings(f, top)
 		text("GameFontHighlight", PADDING + 26):SetText(option.text)
 		s.checks[i] = check
 		y = y - 26
+		if option.note then
+			-- Up to three lines of small text under the setting.
+			y = y + 6
+			check.note = text("GameFontDisableSmall", PADDING + 26)
+			check.note:SetPoint("TOPRIGHT", s, "TOPRIGHT", -PADDING, y)
+			check.note:SetJustifyV("TOP")
+			check.note:SetHeight(34)
+			y = y - 40
+		end
 	end
 
 	s.less = button("-", 24, PADDING + 26)
@@ -155,6 +164,7 @@ local function createSettings(f, top)
 	s.refresh = function()
 		for _, check in ipairs(s.checks) do
 			check:SetChecked(check.option.get())
+			if check.note then check.note:SetText(check.option.note() or "") end
 		end
 		s.margin:SetText("Auctions are marked up to " .. tostring(ns.vendorMargin()) .. "% above the vendor price")
 		local key = bindingKey()

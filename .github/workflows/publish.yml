@@ -49,7 +49,8 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # Daily aggregates live on the orphan "data" branch so main stays code only.
+      # Daily aggregates, and the hourly prices of the last days, live on the
+      # orphan "data" branch so main stays code only.
       - name: Check out data branch
         run: |
           if git fetch --depth=1 origin data:data; then
@@ -60,7 +61,9 @@ jobs:
 
       # Per region: download the scans of days without an aggregate (all days
       # on a backfill) and the last scan before each such day, which starts
-      # the day's sales estimates, aggregate them, and delete the scans to free disk space
+      # the day's sales estimates, and of days of the last week without hourly
+      # prices (the first run after they were introduced, or after a failed
+      # run), aggregate them, and delete the scans to free disk space
       # (a full backfill is about 15 GB, at most 8 GB of it at a time). Regions that are no longer listed
       # but still have daily files are included so their old days get deleted.
       - name: Aggregate completed days and drop expired ones
@@ -94,10 +97,11 @@ jobs:
           commit=$(git commit-tree "$tree" -m "Daily aggregates as of $(date -u +%F)")
           git push --force origin "${commit}:refs/heads/data"
 
-      # Item names and icons are fetched on every run and not stored. Without
-      # them the site shows item ids and the addon's search has no names, so a
-      # failed fetch stops neither the release nor the deploy, and the step
-      # runs even if an earlier one failed, for the website.
+      # Item names, icons and recipes are fetched on every run and not stored.
+      # Without them the site shows item ids, the addon's search has no names
+      # and neither shows crafting costs, so a failed fetch stops neither the
+      # release nor the deploy, and the step runs even if an earlier one
+      # failed, for the website.
       # Tooltips are fetched for the items listed in the data worktree and the
       # items recipes refer to: about 12,500 requests and 6 minutes.
       - name: Fetch item names, icons, tooltips and recipes
@@ -109,8 +113,9 @@ jobs:
         run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
 
       # One data pack per region: the addon AuctionLedger_Data_<REGION>
-      # (collector/build-lua.mjs), zipped on its own. A region without daily
-      # aggregates in the window gets no pack.
+      # (collector/build-lua.mjs), zipped on its own, with the daily prices of
+      # the window, the hourly prices of the last days, the item names and the
+      # recipes. A region without daily aggregates in the window gets no pack.
       - name: Build data packs
         id: lua
         run: |
@@ -119,7 +124,8 @@ jobs:
           mkdir -p dist
           for region in $(jq -r '.[]' <<< "$REGIONS"); do
             pack="AuctionLedger_Data_${region^^}"
-            node collector/build-lua.mjs --region "$region" --data data --names out/catalog.json.gz \
+            node collector/build-lua.mjs --region "$region" --data data \
+              --names out/catalog.json.gz --recipes out/catalog.json.gz \
               --out "addon/${pack}/Data.lua" --version "$version"
             if [ -f "addon/${pack}/Data.lua" ]; then
               (cd addon && zip -q -r "../dist/${pack}-${version}.zip" "$pack")
@@ -127,14 +133,15 @@ jobs:
           done
 
       # The addon itself, from this commit, so that one release has all a
-      # player needs. Its version is the newest v* tag (git describe), not the
-      # date: it changes only with the code.
+      # player needs: AuctionLedger and AuctionLedger_Cache, the storage for
+      # kept hourly prices. Its version is the newest v* tag (git describe),
+      # not the date: it changes only with the code.
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
         run: |
           addon_version=$(git describe --tags --match 'v*' 2>/dev/null || echo "0.0.0-$(git rev-parse --short HEAD)")
-          sed -i "s/@version@/${addon_version}/" addon/AuctionLedger/AuctionLedger.toc
-          (cd addon && zip -q -r "../dist/AuctionLedger-${addon_version}.zip" AuctionLedger)
+          sed -i "s/@version@/${addon_version}/" addon/AuctionLedger/AuctionLedger.toc addon/AuctionLedger_Cache/AuctionLedger_Cache.toc
+          (cd addon && zip -q -r "../dist/AuctionLedger-${addon_version}.zip" AuctionLedger AuctionLedger_Cache)
           echo "ADDON_VERSION=${addon_version}" >> "$GITHUB_ENV"
 
       - name: Publish release
@@ -149,7 +156,7 @@ jobs:
           else
             gh release create "$tag" dist/*.zip --latest \
               --title "Price data ${VERSION}" \
-              --notes "Auction Ledger ${ADDON_VERSION} (AuctionLedger-${ADDON_VERSION}.zip) and one data pack per region (AuctionLedger_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION}. Install the addon and the data pack of your region. Source: Blizzard Entertainment."
+              --notes "Auction Ledger ${ADDON_VERSION} (AuctionLedger-${ADDON_VERSION}.zip) and one data pack per region (AuctionLedger_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION} and hourly prices for the last 7 of them. Install the addon (both of its folders) and the data pack of your region. Source: Blizzard Entertainment."
           fi
 
       # The website steps run even if the addon steps failed: each deploy

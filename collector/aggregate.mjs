@@ -18,11 +18,18 @@
 // skipped unless --force is given. Today is skipped as incomplete, unless
 // --include-today is given (development builds, tools/dev-sync.ps1).
 // Daily files older than the retention window are deleted.
+//
+// For the last --hourly-days days (default HOURLY_DAYS) it also writes
+// <data>/hourly/<region>/<YYYY-MM-DD>.json.gz with one price per scan
+// (lib/hourly.mjs), from which the data packs get their hourly prices. A day
+// of those that has its daily file but no hourly one gets the hourly file
+// only. Hourly files of older days are deleted.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { oldestKeptDay, utcToday } from './lib/retention.mjs';
+import { HOURLY_DAYS, hourlyFile, hourlyOf } from './lib/hourly.mjs';
+import { addDays, oldestKeptDay, utcToday } from './lib/retention.mjs';
 import { addSales, compareHouse, houseState, weightedMedian } from './lib/sales.mjs';
 import { FORMAT } from './lib/scan.mjs';
 import { dataVersion, reduceScan, stampSeconds } from './lib/snapshots.mjs';
@@ -35,12 +42,18 @@ const { values: args } = parseArgs({
     data: { type: 'string', default: 'data' },
     force: { type: 'boolean', default: false },
     'include-today': { type: 'boolean', default: false },
+    'hourly-days': { type: 'string', default: String(HOURLY_DAYS) },
   },
 });
 
 const today = utcToday();
 const oldest = oldestKeptDay();
 const outDir = join(args.data, 'daily', args.region);
+const hourlyDays = Number(args['hourly-days']);
+if (!(hourlyDays >= 0)) throw new Error(`--hourly-days ${args['hourly-days']}: not a number of days`);
+const hourlyDir = join(args.data, 'hourly', args.region);
+const hourlyOldest = addDays(today, -hourlyDays);
+const wantsHourly = (day) => hourlyDays > 0 && day >= hourlyOldest;
 const scanName = new RegExp(String.raw`^scan-${args.region}-((\d{4})(\d{2})(\d{2})T\d{4}Z)\.json\.gz$`);
 const files = existsSync(args.scans) ? readdirSync(args.scans, { recursive: true }) : [];
 
@@ -55,16 +68,20 @@ for (const f of files) {
   scans.push({ day, stamp: match[1], name: basename(f), path: join(args.scans, f) });
 }
 scans.sort((a, b) => a.name.localeCompare(b.name));
+const needsDaily = (day) => args.force || !existsSync(join(outDir, `${day}.json.gz`));
+const needsHourly = (day) => wantsHourly(day) && (args.force || !existsSync(hourlyFile(hourlyDir, day)));
 const days = [...new Set(scans.map((s) => s.day))].filter((day) =>
-  day >= oldest && (args.force || !existsSync(join(outDir, `${day}.json.gz`))));
+  day >= oldest && (needsDaily(day) || needsHourly(day)));
 
 mkdirSync(outDir, { recursive: true });
+mkdirSync(hourlyDir, { recursive: true });
 
 // One day at a time: a backfill covers about 700 scans, too many to hold reduced in memory.
 for (const day of days) {
   const first = scans.findIndex((s) => s.day === day);
   const lead = scans[first - 1]?.day === previousDay(day) ? scans[first - 1] : null;
   const snaps = [];
+  const entries = [];
   let lastStamp;
   const seen = new Set();
   // House id -> its latest state, and -> Map itemId -> { sold, sales }.
@@ -92,20 +109,35 @@ for (const day of days) {
       states.set(houseId, state);
     }
     if (entry !== lead) {
-      snaps.push(reduceScan(scan));
+      const snap = reduceScan(scan);
+      snaps.push(snap);
+      entries.push({ stamp: entry.stamp, version: key, houses: snap.houses });
       lastStamp = entry.stamp;
     }
   }
   if (snaps.length === 0) continue;
-  const file = join(outDir, `${day}.json.gz`);
-  writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps, sales, stampSeconds(lastStamp)))));
-  console.log(`${day}: ${snaps.length} scans${lead ? ` after ${lead.name}` : ''} -> ${file}`);
+  if (needsDaily(day)) {
+    const file = join(outDir, `${day}.json.gz`);
+    writeFileSync(file, gzipSync(JSON.stringify(aggregateDay(day, snaps, sales, stampSeconds(lastStamp)))));
+    console.log(`${day}: ${snaps.length} scans${lead ? ` after ${lead.name}` : ''} -> ${file}`);
+  }
+  if (needsHourly(day)) {
+    const file = hourlyFile(hourlyDir, day);
+    writeFileSync(file, gzipSync(JSON.stringify(hourlyOf(day, args.region, entries))));
+    console.log(`${day}: ${entries.length} scans -> ${file}`);
+  }
 }
 
 for (const f of readdirSync(outDir)) {
   if (f.endsWith('.json.gz') && f.slice(0, 10) < oldest) {
     rmSync(join(outDir, f));
     console.log(`${f.slice(0, 10)}: older than the retention window, deleted`);
+  }
+}
+for (const f of readdirSync(hourlyDir)) {
+  if (f.endsWith('.json.gz') && !wantsHourly(f.slice(0, 10))) {
+    rmSync(join(hourlyDir, f));
+    console.log(`${f.slice(0, 10)}: hourly prices older than ${hourlyDays} days, deleted`);
   }
 }
 
