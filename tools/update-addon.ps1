@@ -16,7 +16,7 @@ daily for the newest prices.
 #>
 param(
     [Parameter(Mandatory)] [string] $AddOnsPath,
-    [ValidateSet('eu', 'us')] [string] $Region = 'eu',
+    [ValidateSet('eu', 'us', 'kr', 'tw')] [string] $Region = 'eu',
     [string] $Repo = 'flisnes/touchstone'
 )
 $ErrorActionPreference = 'Stop'

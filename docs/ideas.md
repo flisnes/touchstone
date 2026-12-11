@@ -144,8 +144,6 @@ Open:
 
 ## 7. Automatic distribution through CurseForge or Wago
 
-The first release has data packs for EU and US only. The packs for KR and TW are held back (branch `held-back-features`): the addon's item names and search are English. The website keeps all four regions.
-
 Goal: players get the daily data through the CurseForge app or WowUp, with no script or git.
 
 - Wowhead does not host or distribute addons. CurseForge and Wago Addons do, and both have upload APIs. A project can publish to both.

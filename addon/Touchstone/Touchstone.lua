@@ -1449,8 +1449,7 @@ end
 -- pack installed. A pack's format says which layout of Touchstone_Data it
 -- has: this version reads formats DATA_FORMAT_MIN to DATA_FORMAT_MAX.
 local DATA_FORMAT_MIN, DATA_FORMAT_MAX = 1, 1
--- The regions with a data pack. KR and TW are held back from this release.
-local PACK_REGIONS = { "EU", "US" }
+local PACK_REGIONS = { "EU", "US", "KR", "TW" }
 local REGION_CODES = { [1] = "US", [2] = "KR", [3] = "EU", [4] = "TW", [5] = "CN" }
 
 -- The player's region, "EU", or nil.
@@ -1467,13 +1466,6 @@ local function regionCode()
 end
 
 local function packFor(region) return "Touchstone_Data_" .. region end
-
-local function hasPack(region)
-	for _, code in ipairs(PACK_REGIONS) do
-		if code == region then return true end
-	end
-	return false
-end
 
 -- Why a pack did not load, from the reason LoadAddOn gives.
 local function loadFailure(name, reason)
@@ -1494,9 +1486,6 @@ local function loadDataPack()
 	if region then
 		packName = packFor(region)
 		local ok, reason = loadAddOn(packName)
-		if not ok and reason == "MISSING" and not hasPack(region) then
-			return nil, format("There is no data pack for the region %s yet, so there are no prices.", region)
-		end
 		if not ok then return nil, loadFailure(packName, reason) end
 	else
 		for _, code in ipairs(PACK_REGIONS) do
@@ -1507,7 +1496,7 @@ local function loadDataPack()
 			end
 		end
 		if not packName then
-			return nil, "No data pack is installed, so there are no prices. Install the one of your region (Touchstone_Data_EU or _US) next to Touchstone."
+			return nil, "No data pack is installed, so there are no prices. Install the one of your region (Touchstone_Data_EU, _US, _KR or _TW) next to Touchstone."
 		end
 	end
 	local data = Touchstone_Data
