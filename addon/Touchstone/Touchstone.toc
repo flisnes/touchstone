@@ -15,4 +15,3 @@ VendorPrice.lua
 Ledger.lua
 Window.lua
 Crafting.lua
-Auctions.lua
