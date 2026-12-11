@@ -5,8 +5,8 @@ data pack of one region from the hourly scans, including the incomplete
 current day.
 
 .DESCRIPTION
-1. Creates junctions in <AddOnsPath> for Touchstone and
-   Touchstone_Data_<REGION> to the folders of the same names in addon\,
+1. Creates junctions in <AddOnsPath> for Touchstone, Touchstone_Cache
+   and Touchstone_Data_<REGION> to the folders of the same names in addon\,
    so edits to the addon and new data take effect with /reload.
 2. Takes what is published on the "data" branch: the daily aggregates of the
    completed days, and the hourly prices of the last days (the files the
@@ -39,9 +39,8 @@ param(
     # Default: the repository of this checkout, and <owner>/auction-ledger-data.
     [string] $Repo,
     [string] $DataRepo,
-    # Days before today with hourly prices in the data pack. 0 leaves them out, as in a
-    # release: hourly prices are held back for now.
-    [Alias('ScanDays')] [ValidateRange(0, 29)] [int] $HourlyDays = 0,
+    # Days before today with hourly prices in the data pack, as in a release. 0 leaves them out.
+    [Alias('ScanDays')] [ValidateRange(0, 29)] [int] $HourlyDays = 7,
     # House ids that get the hourly prices, for a smaller Data.lua. Default: every house.
     [int[]] $ScanHouses = @(),
     # Only create the junctions.
@@ -83,6 +82,7 @@ function Add-Junction([string] $Name) {
 }
 if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
 Add-Junction 'Touchstone'
+Add-Junction 'Touchstone_Cache'
 Add-Junction $pack
 if ($LinkOnly) { return }
 
@@ -137,8 +137,6 @@ try {
     $today = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
     $oldest = [DateTime]::UtcNow.AddDays(-29).ToString('yyyy-MM-dd')
     $hourlyOldest = [DateTime]::UtcNow.AddDays(-$HourlyDays).ToString('yyyy-MM-dd')
-    # The hourly prices built earlier stay on disk for a week, whether the pack takes them or not.
-    $keptHourly = [Math]::Max($HourlyDays, 7)
     $releaseId = Invoke-Quiet { gh api "repos/$DataRepo/releases/tags/scans-$Region" --jq .id }
     if ($LASTEXITCODE -ne 0) { throw "No scans-$Region release in $DataRepo, or gh has no access to it." }
     $assets = gh api --paginate "repos/$DataRepo/releases/$releaseId/assets?per_page=100" --jq '.[] | [.name, .size] | @tsv'
@@ -209,7 +207,7 @@ try {
     foreach ($day in ($hourlyOnly.Keys | Sort-Object)) {
         Write-Host "Hourly prices of ${day}: downloading $($hourlyOnly[$day].Count) scans"
         Get-Scans $hourlyOnly[$day]
-        node collector/aggregate.mjs --region $Region --scans $scanDir --data data --hourly-days $keptHourly --include-today
+        node collector/aggregate.mjs --region $Region --scans $scanDir --data data --hourly-days $HourlyDays --include-today
         Assert-ExitCode 'aggregate.mjs'
         Remove-Scans
     }
@@ -220,7 +218,7 @@ try {
 
     # --force rebuilds every day that has local scans, so a day aggregated
     # while incomplete is replaced, with its hourly prices.
-    node collector/aggregate.mjs --region $Region --scans $scanDir --data data --force --include-today --hourly-days $keptHourly
+    node collector/aggregate.mjs --region $Region --scans $scanDir --data data --force --include-today --hourly-days $HourlyDays
     Assert-ExitCode 'aggregate.mjs'
 
     # 4. The website's item list and recipes. Not fatal: the addon also finds

@@ -1,0 +1,6 @@
+-- This addon has no code. It exists for its saved variables,
+-- TouchstoneCache: the hourly prices that Touchstone keeps after they
+-- have left the data pack (Touchstone.lua, "Hourly prices"). They are in
+-- an addon of their own so that the game reads and writes that file only
+-- when the setting is on, and so that it is apart from the settings and the
+-- trade log.

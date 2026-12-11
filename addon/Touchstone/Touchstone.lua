@@ -1393,9 +1393,7 @@ local hourlyOption = {
 ns.options[#ns.options + 1] = tooltipOption
 ns.options[#ns.options + 1] = panelOption
 ns.options[#ns.options + 1] = besideOption
--- hourlyOption is not listed: hourly prices are held back from this release.
--- The data packs come without them, so the charts are daily and nothing is
--- kept; the folder Touchstone_Cache is not shipped.
+ns.options[#ns.options + 1] = hourlyOption
 
 SLASH_TOUCHSTONE1, SLASH_TOUCHSTONE2 = "/touchstone", "/tstone"
 SlashCmdList.TOUCHSTONE = function(msg)

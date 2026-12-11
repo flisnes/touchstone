@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Touchstone Cache
+## Notes: Storage for the hourly prices that Touchstone keeps when "Keep hourly prices" is on in its settings. Loaded only then. Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.
+## Version: @version@
+## X-License: MIT
+## Dependencies: Touchstone
+## LoadOnDemand: 1
+## SavedVariables: TouchstoneCache
+
+Cache.lua
