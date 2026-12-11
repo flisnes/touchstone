@@ -110,7 +110,7 @@ function parseLua(text) {
       table = house[open[4] ?? 'items'] = {};
       continue;
     }
-    const extra = /^do local function load\(\) AuctionLedger_Data\.(\w+) = \{$/.exec(line);
+    const extra = /^do local function load\(\) Touchstone_Data\.(\w+) = \{$/.exec(line);
     if (extra) {
       table = data[extra[1]] = {};
       continue;
@@ -184,11 +184,11 @@ test('Data.lua holds the values the website shows', () => {
 
     // A load-on-demand data pack for the addon's client.
     assert.equal(lua.format, 1);
-    const toc = readFileSync(join(tmp, 'AuctionLedger_Data_EU.toc'), 'utf8');
-    const baseToc = readFileSync(join(here, '..', 'addon', 'AuctionLedger', 'AuctionLedger.toc'), 'utf8');
+    const toc = readFileSync(join(tmp, 'Touchstone_Data_EU.toc'), 'utf8');
+    const baseToc = readFileSync(join(here, '..', 'addon', 'Touchstone', 'Touchstone.toc'), 'utf8');
     assert.equal(/^## Interface: (.+)$/m.exec(toc)[1], /^## Interface: (\S+)/m.exec(baseToc)[1]);
     assert.match(toc, /^## Version: 2026-12-05$/m);
-    assert.match(toc, /^## Dependencies: AuctionLedger$/m);
+    assert.match(toc, /^## Dependencies: Touchstone$/m);
     assert.match(toc, /^## LoadOnDemand: 1$/m);
     assert.match(toc, /^Data\.lua$/m);
 
@@ -259,8 +259,8 @@ test('Data.lua holds the values the website shows', () => {
 
 test('the addon, its cache and the data packs are for the same client', () => {
   const iface = (path) => /^## Interface: *(\S+)/m.exec(readFileSync(join(here, '..', 'addon', path), 'utf8'))?.[1];
-  assert.ok(iface('AuctionLedger/AuctionLedger.toc'));
-  assert.equal(iface('AuctionLedger_Cache/AuctionLedger_Cache.toc'), iface('AuctionLedger/AuctionLedger.toc'));
+  assert.ok(iface('Touchstone/Touchstone.toc'));
+  assert.equal(iface('Touchstone_Cache/Touchstone_Cache.toc'), iface('Touchstone/Touchstone.toc'));
 });
 
 test('an aggregate without lastScan gives the end of its day', () => {

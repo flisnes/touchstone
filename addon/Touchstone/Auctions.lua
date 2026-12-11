@@ -1,4 +1,4 @@
--- Buying and selling at the auctioneer, from the Item tab of the Ledger
+-- Buying and selling at the auctioneer, from the Item tab of the Touchstone
 -- window: the views "Buy" and "Sell" of an item, which Window.lua shows while
 -- the auction house is open and the window shows the auctioneer's house.
 --
@@ -69,7 +69,7 @@ local function call(name, ...)
 	return pcall(fn, ...)
 end
 
--- Calls a function that buys or posts, and notes it for /ledger live.
+-- Calls a function that buys or posts, and notes it for /touchstone live.
 local function send(name, ...)
 	local ok, result = call(name, ...)
 	local parts = {}

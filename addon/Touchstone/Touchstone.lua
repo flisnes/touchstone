@@ -1,16 +1,16 @@
 local _, ns = ...
 
-local DATA            -- AuctionLedger_Data, set by the data pack loaded at login
-local packName        -- the data pack in use, or the one the region needs: "AuctionLedger_Data_EU"
+local DATA            -- Touchstone_Data, set by the data pack loaded at login
+local packName        -- the data pack in use, or the one the region needs: "Touchstone_Data_EU"
 local dataProblem     -- why there is no price data, as a sentence, or nil
-local db              -- AuctionLedgerDB
+local db              -- TouchstoneDB
 local houseKey        -- key into DATA.houses: a house id or "group:<house name>"
 local houseLabel = "" -- "<faction>: <ruleset>" of that house, for the tooltip
 local characterKey    -- "<ruleset>-<faction>", the key for the saved house choice
 local seriesCache = {}
 local seriesIndex = {} -- [name in DATA.seriesFields] = its position in an item's string
 local packAxis        -- the scans of the data pack's hourly prices (makeAxis), or nil
-local cache           -- AuctionLedgerCache while hourly prices are kept, else nil
+local cache           -- TouchstoneCache while hourly prices are kept, else nil
 local cacheAxes = {}  -- [house key] = the scans the cache has of that house (makeAxis)
 local tooltipItems = setmetatable({}, { __mode = "k" })   -- [tooltip] = the item it shows
 
@@ -18,7 +18,7 @@ local PANEL_WIDTH, PANEL_HEIGHT = 290, 290
 local SOURCE_TEXT = "Source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard."
 
 local function say(fmt, ...)
-	print("|cffe6c34dAuction Ledger|r: " .. format(fmt, ...))
+	print("|cffe6c34dTouchstone|r: " .. format(fmt, ...))
 end
 
 -- Newer clients have these under C_CurrencyInfo and C_Item, older ones as globals.
@@ -27,7 +27,7 @@ local getItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local loadAddOn = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
 
 -- The other files of the addon add to these tables while they load.
-ns.commands = {}      -- [name] = function(arg), run by /ledger <name> <arg>
+ns.commands = {}      -- [name] = function(arg), run by /touchstone <name> <arg>
 ns.onLogin = {}       -- functions called with the saved variables at login
 ns.options = {}       -- { text, get, set, note }: on/off settings, listed in the settings; note() gives a line under one
 ns.sourceText = SOURCE_TEXT
@@ -255,7 +255,7 @@ ns.prices = {
 	end,
 	-- Whether the addon has price data at all.
 	loaded = function() return DATA ~= nil and DATA.houses ~= nil and houseKey ~= nil end,
-	-- The name of the data pack, for messages: "AuctionLedger_Data_EU", or nil.
+	-- The name of the data pack, for messages: "Touchstone_Data_EU", or nil.
 	pack = function() return packName end,
 	-- Why there is no price data, as a sentence, or nil.
 	problem = function() return dataProblem end,
@@ -422,7 +422,7 @@ local function addTooltipLines(tooltip, itemId)
 	local lines = entry and summaryLines(entry, itemId)
 	if not lines then return end
 
-	tooltip:AddLine("Auction Ledger (" .. houseLabel .. ")", 0.5, 0.5, 0.5)
+	tooltip:AddLine("Touchstone (" .. houseLabel .. ")", 0.5, 0.5, 0.5)
 	for _, line in ipairs(lines) do
 		tooltip:AddDoubleLine(line[1], line[2], 0.9, 0.76, 0.3, 1, 1, 1)
 	end
@@ -494,7 +494,7 @@ end
 
 -- The house of the character's ruleset and faction. Without game rules, or
 -- when the data lacks that house, the group of all houses of the faction
--- (for example "group:Alliance Auction House"). /ledger house pins a house.
+-- (for example "group:Alliance Auction House"). /touchstone house pins a house.
 local function detectHouse()
 	local ids = RULESET_HOUSES[ruleset() or ""]
 	local id = ids and ids[FACTION_INDEX[UnitFactionGroup("player") or ""] or 0]
@@ -526,17 +526,17 @@ end
 
 -- Keeping hourly prices: the data pack has them for its last days only. With
 -- the setting on, the addon copies the hourly prices of the active house
--- into AuctionLedgerCache each time it finds new ones in the pack, and keeps
+-- into TouchstoneCache each time it finds new ones in the pack, and keeps
 -- them until they are as old as the data may get (cutoffDay). A house stays
 -- in the cache once it is there, and is updated from the pack at every
 -- login. The cache is the saved variable of an addon of its own,
--- AuctionLedger_Cache, which is loaded only while the setting is on:
---   AuctionLedgerCache = { format, region, field, houses = { [house key] = {
+-- Touchstone_Cache, which is loaded only while the setting is on:
+--   TouchstoneCache = { format, region, field, houses = { [house key] = {
 --     days = { "2026-11-10", ... }, times = { { seconds, ... }, ... },
 --     items = { [itemId] = "v,v;v,,v;..." } } } }
 -- with one part per day in an item's string, as in the pack. Whole days are
 -- merged: a day of the pack replaces the cache's copy if it has other scans.
-local CACHE_ADDON = "AuctionLedger_Cache"
+local CACHE_ADDON = "Touchstone_Cache"
 local CACHE_FORMAT = 1
 local cacheProblem   -- why hourly prices cannot be kept, as a sentence, or nil
 local entered = false -- whether the character has entered the world, so that its ruleset is known
@@ -662,17 +662,17 @@ local function updateCache()
 	if not cache then
 		local ok, reason = loadAddOn(CACHE_ADDON)
 		if not ok then
-			cacheProblem = reason == "MISSING" and "The folder " .. CACHE_ADDON .. " is not installed. It comes with Auction Ledger: install the addon again."
+			cacheProblem = reason == "MISSING" and "The folder " .. CACHE_ADDON .. " is not installed. It comes with Touchstone: install the addon again."
 				or reason == "DISABLED" and "The addon " .. CACHE_ADDON .. " is disabled. Enable it in the AddOns list at the character selection."
 				or format("The addon %s could not be loaded (%s).", CACHE_ADDON, tostring(reason))
 			return
 		end
 		cacheProblem = nil
-		local saved, field = AuctionLedgerCache, DATA.scanField or "median"
+		local saved, field = TouchstoneCache, DATA.scanField or "median"
 		if type(saved) ~= "table" or saved.format ~= CACHE_FORMAT or saved.region ~= DATA.region
 			or saved.field ~= field or type(saved.houses) ~= "table" then
 			saved = { format = CACHE_FORMAT, region = DATA.region, field = field, houses = {} }
-			AuctionLedgerCache = saved
+			TouchstoneCache = saved
 		end
 		cache = saved
 	end
@@ -694,14 +694,14 @@ end
 -- Stops keeping hourly prices and deletes the kept ones: the game writes the
 -- saved variable without them when the character logs out.
 local function dropCache()
-	if cache then AuctionLedgerCache = nil end
+	if cache then TouchstoneCache = nil end
 	cache, cacheAxes = nil, {}
 	clearSeries()
 end
 
 -- The pack's hourly prices are most of what it takes in memory. This frees
 -- those of the houses the character cannot use: every house outside the
--- ruleset of the active house, except the houses chosen with /ledger house.
+-- ruleset of the active house, except the houses chosen with /touchstone house.
 -- Such a house, chosen later, shows daily prices until the next login.
 local function dropUnusedScans()
 	if not packAxis then return end
@@ -761,7 +761,7 @@ local function setHouse(key)
 	updateCache()
 end
 
--- Sets the house: the one saved with /ledger house, else the detected one.
+-- Sets the house: the one saved with /touchstone house, else the detected one.
 -- A saved choice applies to the ruleset and faction.
 local function chooseHouse()
 	characterKey = (ruleset() or GetRealmName() or "?") .. "-" .. (UnitFactionGroup("player") or "?")
@@ -961,11 +961,11 @@ local function tooltipItem(tooltip)
 	return tooltipItems[tooltip]
 end
 
--- The key binding (Bindings.xml): shows the Ledger window (Window.lua) for the
+-- The key binding (Bindings.xml): shows the Touchstone window (Window.lua) for the
 -- item under the mouse, which is the item of the tooltip, or else for the item
 -- link last opened from the chat. Pressed again for the same item, it closes
 -- the window.
-function AuctionLedger_ShowHoveredItem()
+function Touchstone_ShowHoveredItem()
 	if not DATA or not DATA.houses then
 		say(dataProblem or "No price data loaded.")
 		return
@@ -981,7 +981,7 @@ function AuctionLedger_ShowHoveredItem()
 	end
 	ns.window.showItem(itemId)
 end
-BINDING_NAME_AUCTIONLEDGER_ITEM = "Price history of the item under the mouse"
+BINDING_NAME_TOUCHSTONE_ITEM = "Price history of the item under the mouse"
 
 -- The auction house window shows the view of the item in focus: the item
 -- whose auctions are open, or the item in the sell slot.
@@ -1068,13 +1068,13 @@ local function sellItem(sell)
 end
 
 local function createDock()
-	local f = CreateFrame("Frame", "AuctionLedgerPanel", AuctionHouseFrame, "BasicFrameTemplateWithInset")
+	local f = CreateFrame("Frame", "TouchstonePanel", AuctionHouseFrame, "BasicFrameTemplateWithInset")
 	f:SetSize(PANEL_WIDTH, PANEL_HEIGHT)
 	f:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 2, 0)
 	f:EnableMouse(true)
 	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	f.title:SetPoint("TOP", 0, -5)
-	f.title:SetText("Auction Ledger")
+	f.title:SetText("Touchstone")
 	f.view = createView(f)
 	f.view:SetPoint("TOPLEFT", 8, -26)
 	sizeView(f.view, PANEL_WIDTH - 16, PANEL_HEIGHT - 26 - 8, true)
@@ -1082,7 +1082,7 @@ local function createDock()
 end
 
 local function createInside()
-	local v = createView(AuctionHouseFrame, "AuctionLedgerInside")
+	local v = createView(AuctionHouseFrame, "TouchstoneInside")
 	v:EnableMouse(true)
 	v.close = CreateFrame("Button", nil, v, "UIPanelCloseButton")
 	v.close:SetSize(22, 22)
@@ -1214,7 +1214,7 @@ local function hookAuctionWindow()
 end
 
 local function hookAuctionHouse()
-	-- Not for the searches that Live.lua sends for the Ledger window, nor for
+	-- Not for the searches that Live.lua sends for the Touchstone window, nor for
 	-- their results: those items are not in focus in this window.
 	local onSearch = function(itemKey)
 		local itemId = type(itemKey) == "table" and itemKey.itemID or nil
@@ -1255,7 +1255,7 @@ local function handleHouseCommand(arg)
 		end
 		local rules = ruleset()
 		say(rules and ("Your ruleset is " .. rules .. ".") or "The client does not tell the ruleset.")
-		say("/ledger house <number> selects a house, /ledger house auto detects it.")
+		say("/touchstone house <number> selects a house, /touchstone house auto detects it.")
 	elseif arg == "auto" then
 		db.houses[characterKey] = nil
 		setHouse(detectHouse())
@@ -1263,7 +1263,7 @@ local function handleHouseCommand(arg)
 	else
 		local choice = list[tonumber(arg) or 0]
 		if not choice then
-			say("No house number %s. Type /ledger house to list them.", arg)
+			say("No house number %s. Type /touchstone house to list them.", arg)
 			return
 		end
 		db.houses[characterKey] = choice.key
@@ -1282,7 +1282,7 @@ local function dataText()
 	return text
 end
 
--- For the settings and the Ledger window: the house in use and ways to change it.
+-- For the settings and the Touchstone window: the house in use and ways to change it.
 ns.house = {
 	dataText = dataText,
 	-- The key of the active house in the price data.
@@ -1321,7 +1321,7 @@ ns.house = {
 	label = function(key)
 		return DATA and DATA.houses and DATA.houses[key] and labelFor(key) or nil
 	end,
-	-- Selects the house delta places further down the list of /ledger house.
+	-- Selects the house delta places further down the list of /touchstone house.
 	step = function(delta)
 		local list = sortedHouses()
 		local index = 1
@@ -1395,8 +1395,8 @@ ns.options[#ns.options + 1] = panelOption
 ns.options[#ns.options + 1] = besideOption
 ns.options[#ns.options + 1] = hourlyOption
 
-SLASH_AUCTIONLEDGER1 = "/ledger"
-SlashCmdList.AUCTIONLEDGER = function(msg)
+SLASH_TOUCHSTONE1, SLASH_TOUCHSTONE2 = "/touchstone", "/tstone"
+SlashCmdList.TOUCHSTONE = function(msg)
 	msg = strtrim(msg or "")
 	local cmd, arg = msg:match("^(%S*)%s*(.-)$")
 	local command = ns.commands[cmd:lower()]
@@ -1406,7 +1406,7 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	end
 	if not DATA then
 		say(dataProblem or "No price data loaded.")
-		say("/ledger trades, /ledger stock, /ledger settings and /ledger vendor work without it.")
+		say("/touchstone trades, /touchstone stock, /touchstone settings and /touchstone vendor work without it.")
 		return
 	end
 	if cmd:lower() == "house" then
@@ -1431,20 +1431,20 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 		ns.window.search(msg)
 		return
 	end
-	-- /ledger help, and without item names anything else that is not a command.
+	-- /touchstone help, and without item names anything else that is not a command.
 	say("%s House: %s.", dataText(), DATA.houses[houseKey].name)
-	say("/ledger opens the Ledger window. /ledger <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
-	say("/ledger house lists auction houses. /ledger ah turns the price history in the auction house window on or off.")
-	say("/ledger trades shows what you bought and sold, /ledger stock what your characters hold and what it is worth, /ledger settings the settings. All are also in the Ledger tab of the auction house window.")
-	say("/ledger vendor marks auctions near the vendor price. /ledger live tells what was read from the auction house.")
+	say("/touchstone opens the Touchstone window. /touchstone <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
+	say("/touchstone house lists auction houses. /touchstone ah turns the price history in the auction house window on or off.")
+	say("/touchstone trades shows what you bought and sold, /touchstone stock what your characters hold and what it is worth, /touchstone settings the settings. All are also in the Touchstone tab of the auction house window.")
+	say("/touchstone vendor marks auctions near the vendor price. /touchstone live tells what was read from the auction house.")
 	say(SOURCE_TEXT)
 end
 
 -- The price data comes in data packs: one addon per region, named
--- AuctionLedger_Data_<region> and loaded on demand (collector/build-lua.mjs
--- writes them). Each sets AuctionLedger_Data. Only the pack of the player's
+-- Touchstone_Data_<region> and loaded on demand (collector/build-lua.mjs
+-- writes them). Each sets Touchstone_Data. Only the pack of the player's
 -- region is loaded; a client that does not tell its region gets the first
--- pack installed. A pack's format says which layout of AuctionLedger_Data it
+-- pack installed. A pack's format says which layout of Touchstone_Data it
 -- has: this version reads formats DATA_FORMAT_MIN to DATA_FORMAT_MAX.
 local DATA_FORMAT_MIN, DATA_FORMAT_MAX = 1, 1
 local PACK_REGIONS = { "EU", "US", "KR", "TW" }
@@ -1466,12 +1466,12 @@ end
 -- For Account.lua, which groups the player's characters by region and ruleset.
 ns.region, ns.ruleset = regionCode, ruleset
 
-local function packFor(region) return "AuctionLedger_Data_" .. region end
+local function packFor(region) return "Touchstone_Data_" .. region end
 
 -- Why a pack did not load, from the reason LoadAddOn gives.
 local function loadFailure(name, reason)
 	if reason == "MISSING" then
-		return format("The data pack %s is not installed, so there are no prices. Install it next to Auction Ledger.", name)
+		return format("The data pack %s is not installed, so there are no prices. Install it next to Touchstone.", name)
 	elseif reason == "DISABLED" then
 		return format("The data pack %s is disabled. Enable it in the AddOns list at the character selection.", name)
 	elseif reason == "INTERFACE_VERSION" then
@@ -1480,7 +1480,7 @@ local function loadFailure(name, reason)
 	return format("The data pack %s could not be loaded (%s).", name, tostring(reason))
 end
 
--- Loads the data pack of the player's region. Returns AuctionLedger_Data, or
+-- Loads the data pack of the player's region. Returns Touchstone_Data, or
 -- nil and why there is none, as a sentence. Sets packName.
 local function loadDataPack()
 	local region = regionCode()
@@ -1497,18 +1497,18 @@ local function loadDataPack()
 			end
 		end
 		if not packName then
-			return nil, "No data pack is installed, so there are no prices. Install the one of your region (AuctionLedger_Data_EU, _US, _KR or _TW) next to Auction Ledger."
+			return nil, "No data pack is installed, so there are no prices. Install the one of your region (Touchstone_Data_EU, _US, _KR or _TW) next to Touchstone."
 		end
 	end
-	local data = AuctionLedger_Data
+	local data = Touchstone_Data
 	if type(data) ~= "table" or not data.houses then
 		return nil, format("The data pack %s has no price data. Update it.", packName)
 	end
 	local version = tonumber(data.format) or 0
 	if version > DATA_FORMAT_MAX then
-		return nil, format("The data pack %s needs a newer version of Auction Ledger. Update the addon.", packName)
+		return nil, format("The data pack %s needs a newer version of Touchstone. Update the addon.", packName)
 	elseif version < DATA_FORMAT_MIN then
-		return nil, format("The data pack %s is older than this version of Auction Ledger can read. Update the data pack.", packName)
+		return nil, format("The data pack %s is older than this version of Touchstone can read. Update the data pack.", packName)
 	end
 	return data
 end
@@ -1528,8 +1528,8 @@ events:SetScript("OnEvent", function(_, event)
 		end
 		return
 	end
-	AuctionLedgerDB = AuctionLedgerDB or {}
-	db = AuctionLedgerDB
+	TouchstoneDB = TouchstoneDB or {}
+	db = TouchstoneDB
 	db.houses = db.houses or {}
 	for _, init in ipairs(ns.onLogin) do
 		init(db)

@@ -1,4 +1,4 @@
-# Auction Ledger: start the GitHub workflows on time (tools/trigger in the
+# Touchstone: start the GitHub workflows on time (tools/trigger in the
 # repository). Times are UTC; the machine's time zone must be UTC.
 # Collect every hour, at a minute away from those at which the API replaces
 # its data (README, "Scans and backfill").

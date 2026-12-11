@@ -160,7 +160,7 @@ ns.commands.vendor = function(arg)
 	elseif margin and margin >= 0 then
 		db.vendorMargin, db.vendorMarks = margin, true
 	else
-		ns.say("/ledger vendor turns the marks on or off, /ledger vendor <percent> sets the margin.")
+		ns.say("/touchstone vendor turns the marks on or off, /touchstone vendor <percent> sets the margin.")
 		return
 	end
 	if db.vendorMarks == false then

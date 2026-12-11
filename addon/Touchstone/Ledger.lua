@@ -1,7 +1,7 @@
 -- The ledger view: the trade log and the stock (Trades.lua) with the settings
--- as a further view. It is shown as the Ledger tab of the auction house
--- window. Away from an auctioneer, the Ledger window (Window.lua) has the
--- trade log and the settings as tabs (/ledger trades, /ledger settings).
+-- as a further view. It is shown as the Touchstone tab of the auction house
+-- window. Away from an auctioneer, the Touchstone window (Window.lua) has the
+-- trade log and the settings as tabs (/touchstone trades, /touchstone settings).
 --
 -- The tab is added with LibAHTab when another addon has loaded that library
 -- (Auctionator and TradeSkillMaster bundle it), so that the tabs of all addons
@@ -15,12 +15,12 @@ local db
 local AH_WIDTH, AH_HEIGHT = 800, 538      -- used if the window does not tell its size
 local PADDING = 16
 local MARGIN_STEP = 5
-local TAB_ID, TAB_TEXT, TITLE = "AuctionLedger", "Ledger", "Auction Ledger"
+local TAB_ID, TAB_TEXT, TITLE = "Touchstone", "Touchstone", "Touchstone"
 
 -- The key that shows the price history of the item under the mouse. It is a
 -- key binding of the game (Bindings.xml), so the game's key binding options
 -- list and change it too.
-local BINDING = "AUCTIONLEDGER_ITEM"
+local BINDING = "TOUCHSTONE_ITEM"
 local MODIFIER_KEYS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
 	LMETA = true, RMETA = true, UNKNOWN = true }
 
@@ -225,7 +225,7 @@ local function createOwnTab()
 	local tabs = AuctionHouseFrame.Tabs
 	local last = type(tabs) == "table" and tabs[#tabs]
 	if not last or not AuctionHouseFrame.SetDisplayMode or not PanelTemplates_SelectTab then return false end
-	local ok, tab = pcall(CreateFrame, "Button", "AuctionLedgerTabButton", AuctionHouseFrame,
+	local ok, tab = pcall(CreateFrame, "Button", "TouchstoneTabButton", AuctionHouseFrame,
 		"AuctionHouseFrameDisplayModeTabTemplate")
 	if not ok or not tab then return false end
 	tab:SetText(TAB_TEXT)
@@ -258,7 +258,7 @@ local function createTab()
 		width, height = AH_WIDTH, AH_HEIGHT
 	end
 	-- The area below the title bar and above the row of tabs.
-	host = CreateFrame("Frame", "AuctionLedgerTab", AuctionHouseFrame)
+	host = CreateFrame("Frame", "TouchstoneTab", AuctionHouseFrame)
 	host:SetPoint("TOPLEFT", 4, -24)
 	host:SetPoint("BOTTOMRIGHT", -4, 27)
 	host:EnableMouse(true)

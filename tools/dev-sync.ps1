@@ -5,8 +5,8 @@ data pack of one region from the hourly scans, including the incomplete
 current day.
 
 .DESCRIPTION
-1. Creates junctions in <AddOnsPath> for AuctionLedger, AuctionLedger_Cache
-   and AuctionLedger_Data_<REGION> to the folders of the same names in addon\,
+1. Creates junctions in <AddOnsPath> for Touchstone, Touchstone_Cache
+   and Touchstone_Data_<REGION> to the folders of the same names in addon\,
    so edits to the addon and new data take effect with /reload.
 2. Takes what is published on the "data" branch: the daily aggregates of the
    completed days, and the hourly prices of the last days (the files the
@@ -20,7 +20,7 @@ current day.
    the website, for the addon's search and its crafting costs. Without a
    website, or when a download fails, the addon has those of the last
    download, or none.
-5. Writes the data pack addon\AuctionLedger_Data_<REGION> (git-ignored):
+5. Writes the data pack addon\Touchstone_Data_<REGION> (git-ignored):
    Data.lua and its TOC.
 
 Run it again to pick up new scans, then /reload in game. Needs git, Node 22 or
@@ -63,7 +63,7 @@ function Invoke-Quiet([scriptblock] $Command) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
-$pack = "AuctionLedger_Data_$($Region.ToUpper())"
+$pack = "Touchstone_Data_$($Region.ToUpper())"
 
 # 1. Junctions, which unlike symbolic links need no administrator rights.
 function Add-Junction([string] $Name) {
@@ -81,8 +81,8 @@ function Add-Junction([string] $Name) {
     }
 }
 if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
-Add-Junction 'AuctionLedger'
-Add-Junction 'AuctionLedger_Cache'
+Add-Junction 'Touchstone'
+Add-Junction 'Touchstone_Cache'
 Add-Junction $pack
 if ($LinkOnly) { return }
 

@@ -1,5 +1,5 @@
 -- Crafting: the recipes of the data pack, what their materials cost, and the
--- parts of the Ledger window that show them (Window.lua puts them in the
+-- parts of the Touchstone window that show them (Window.lua puts them in the
 -- Item tab).
 --
 -- A recipe is what a character learns and uses to craft: the entry in the

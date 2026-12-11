@@ -3,7 +3,7 @@
 --
 -- A price is read from the results of every search for one item's auctions:
 -- those the auction house window sends when the player opens an item, those
--- of other addons, and the search sent here when the Ledger window shows an
+-- of other addons, and the search sent here when the Touchstone window shows an
 -- item (request). The search sent here asks for the item in every variant
 -- ("of the Eagle", "of the Owl"), as the price data counts them as one item.
 --
@@ -11,10 +11,10 @@
 -- level, since a key with a level finds one variant only; for weapons and
 -- armour with SendSellSearchQuery, which finds every variant, and for the
 -- rest with SendSearchQuery. If no results are announced, they are looked for
--- anyway, and then the other of the two searches is tried. /ledger live
+-- anyway, and then the other of the two searches is tried. /touchstone live
 -- prints what was sent and what came back, for purchases and postings too.
 --
--- The readings are kept, so that the Ledger window can show them as the newest
+-- The readings are kept, so that the Touchstone window can show them as the newest
 -- price away from the auctioneer too:
 --   db.seen = { [house key] = { [itemId] = { price, time } } }
 -- A newer reading replaces an older one. A reading is dropped when the price
@@ -25,7 +25,7 @@
 -- ruleset of the house in use.
 --
 -- The auctions themselves are given out as well (auctions), for buying and
--- selling from the Ledger window (Auctions.lua): the price steps of a
+-- selling from the Touchstone window (Auctions.lua): the price steps of a
 -- commodity, or the single auctions of an item, cheapest first. They are
 -- those of the last search for every variant during this visit.
 local _, ns = ...
@@ -55,7 +55,7 @@ local listeners = {}         -- functions told of a reading, before the window i
 local sending                -- the item whose search is being sent
 local pending                -- { itemId, key, since, sent, other, retried }: the search asked for
 local ticker = CreateFrame("Frame")
-local trace = {}             -- the last things sent and received, for /ledger live
+local trace = {}             -- the last things sent and received, for /touchstone live
 
 local function note(fmt, ...)
 	trace[#trace + 1] = date("%H:%M:%S") .. " " .. format(fmt, ...)
@@ -385,7 +385,7 @@ ns.live = {
 	-- Whether the item's search results answer a search sent here.
 	isOwn = function(itemId) return own[itemId] == true end,
 	auctions = auctions,
-	-- Adds a line to what /ledger live prints.
+	-- Adds a line to what /touchstone live prints.
 	note = note,
 	-- A number that changes with every reading of the item during this visit.
 	serial = function(itemId) return serial[itemId] or 0 end,
@@ -437,7 +437,7 @@ ns.onLogin[#ns.onLogin + 1] = function(saved)
 	end
 end
 
--- /ledger live: what was sent to the auction house and what came back, to
+-- /touchstone live: what was sent to the auction house and what came back, to
 -- find out why a price is not read.
 ns.commands.live = function()
 	ns.say(connectedHouse and "Connected to %s." or "Not at an auctioneer.", connectedHouse and (ns.house.label(connectedHouse) or tostring(connectedHouse)))

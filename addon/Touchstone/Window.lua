@@ -1,5 +1,5 @@
--- The Ledger window: an item's market, the trade log and the settings as
--- three tabs of one movable window, which opens anywhere (/ledger, the key
+-- The Touchstone window: an item's market, the trade log and the settings as
+-- three tabs of one movable window, which opens anywhere (/touchstone, the key
 -- binding, a shift-click on an item while it is open).
 --
 -- The Item tab has a search box at the left that lists the items with the
@@ -1092,7 +1092,7 @@ local function selectTab(tab)
 end
 
 local function createWindow()
-	local f = CreateFrame("Frame", "AuctionLedgerWindow", UIParent, "BasicFrameTemplateWithInset")
+	local f = CreateFrame("Frame", "TouchstoneWindow", UIParent, "BasicFrameTemplateWithInset")
 	f:SetSize(WIDTH, HEIGHT)
 	local at = db.window
 	if type(at) == "table" and at[1] then
@@ -1114,10 +1114,10 @@ local function createWindow()
 		local point, _, relativePoint, x, y = self:GetPoint(1)
 		if point then db.window = { point, relativePoint, x, y } end
 	end)
-	table.insert(UISpecialFrames, "AuctionLedgerWindow")
+	table.insert(UISpecialFrames, "TouchstoneWindow")
 	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	f.title:SetPoint("TOP", 0, -5)
-	f.title:SetText("Auction Ledger")
+	f.title:SetText("Touchstone")
 
 	local page = CreateFrame("Frame", nil, f)
 	page:SetAllPoints()

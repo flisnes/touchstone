@@ -1,18 +1,18 @@
 // Generates a data pack of the addon from the daily aggregates of one region
 // inside the retention window (see lib/retention.mjs): the folder
-// AuctionLedger_Data_<REGION> with Data.lua and a TOC that makes it a
-// load-on-demand addon depending on AuctionLedger. The addon loads the pack
-// of the player's region at login (loadDataPack in AuctionLedger.lua). The
-// TOC takes its Interface line from addon/AuctionLedger/AuctionLedger.toc and
+// Touchstone_Data_<REGION> with Data.lua and a TOC that makes it a
+// load-on-demand addon depending on Touchstone. The addon loads the pack
+// of the player's region at login (loadDataPack in Touchstone.lua). The
+// TOC takes its Interface line from addon/Touchstone/Touchstone.toc and
 // its version from --version. --out names Data.lua; the TOC is written next
 // to it.
 //
-// AuctionLedger_Data.format is DATA_FORMAT: raise it when a change to the
+// Touchstone_Data.format is DATA_FORMAT: raise it when a change to the
 // layout below means an older addon cannot read the data, and set
-// DATA_FORMAT_MIN and DATA_FORMAT_MAX in AuctionLedger.lua to match.
+// DATA_FORMAT_MIN and DATA_FORMAT_MAX in Touchstone.lua to match.
 //
 // Each item of a house is one string with the daily series named in
-// AuctionLedger_Data.seriesFields, separated by ";": the daily median, the
+// Touchstone_Data.seriesFields, separated by ";": the daily median, the
 // typical lowest listing, the estimated units sold and the sale price
 // (lib/window.mjs). A series is comma-separated, in copper or units, with an
 // empty field for a day without a value; a series without any value is empty,
@@ -20,12 +20,12 @@
 // sales estimates: on those, an item without a sold value sold nothing.
 //
 // Each house also has a stats table with one comma-separated string per item,
-// field names in AuctionLedger_Data.statFields: the days with listings, the
+// field names in Touchstone_Data.statFields: the days with listings, the
 // median daily quantity, lib/window-stats.mjs statistics for the daily median
 // ("median.*") and the daily typical lowest listing ("low.*"), which are
 // empty for items with fewer than MIN_DAYS days, and the market metrics of
 // lib/market.mjs ("market.*"), rounded as on the website. "market.signal" is
-// a key of AuctionLedger_Data.signals, which has the label and the text of
+// a key of Touchstone_Data.signals, which has the label and the text of
 // each signal. Items without statistics and metrics have no stats entry. The
 // addon looks every field up by name, so it does no statistics of its own.
 //
@@ -34,22 +34,22 @@
 //
 // With --names (the file fetch-catalog.mjs writes, or the website's
 // items.json) the data has the English name of every listed item in
-// AuctionLedger_Data.names, for the addon's search: the game client only
-// knows the names of items it has loaded. AuctionLedger_Data.qualities has
+// Touchstone_Data.names, for the addon's search: the game client only
+// knows the names of items it has loaded. Touchstone_Data.qualities has
 // the quality of the items that are not Common (0 Poor, 2 Uncommon, 3 Rare
 // and so on). Without the file, or for an item it lacks, there is no name.
 //
 // With --recipes (the file fetch-catalog.mjs writes, or the website's
 // crafting.json) the data has the recipes of every profession
 // (lib/crafting.mjs), for the addon's crafting costs:
-// AuctionLedger_Data.professions has "icon;name" per profession id, the icon
-// as a file id, and AuctionLedger_Data.recipes one string per recipe id,
+// Touchstone_Data.professions has "icon;name" per profession id, the icon
+// as a file id, and Touchstone_Data.recipes one string per recipe id,
 //   "profession;crafted item;min;max;skill;reagents;recipe items;name"
 // with the quantity made as min and max, the reagents as "id,quantity,id,
 // quantity", the items that teach the recipe as "id,id", and empty fields
 // for a recipe that makes no item (an enchantment), needs no skill level or
 // is taught by a trainer. The name is last, so it may hold any character.
-// AuctionLedger_Data.recipeTexts has the description of the recipes that make
+// Touchstone_Data.recipeTexts has the description of the recipes that make
 // no item. The items recipes refer to get a name like the listed ones.
 //
 // Houses are labelled with their id, since names are not unique, and groups
@@ -57,7 +57,7 @@
 //
 // The data also has one price per scan ("hourly prices") for the last
 // --hourly-days days (default HOURLY_DAYS; 0 for none), from the hourly files
-// written by aggregate.mjs (lib/hourly.mjs): AuctionLedger_Data.scanDays
+// written by aggregate.mjs (lib/hourly.mjs): Touchstone_Data.scanDays
 // lists the days that have them, scanTimes has per such day the times of its
 // scans in seconds since the epoch, scanField says what a value is ("median":
 // the median unit price of the scan), and each house has a scans table with
@@ -65,7 +65,7 @@
 // ";", with one part per day of scanDays ("120,,130;;125,125"). Empty values
 // at the end of a day are left out. Groups have no scans, and --scan-houses
 // (development builds) limits them to the listed house ids. The addon can
-// keep the days that leave the pack (AuctionLedger_Cache).
+// keep the days that leave the pack (Touchstone_Cache).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,7 +83,7 @@ const { values: args } = parseArgs({
   options: {
     region: { type: 'string', default: 'eu' },
     data: { type: 'string', default: 'data' },
-    // Default: addon/AuctionLedger_Data_<REGION>/Data.lua.
+    // Default: addon/Touchstone_Data_<REGION>/Data.lua.
     out: { type: 'string', default: '' },
     // The data pack's version, for its TOC.
     version: { type: 'string', default: 'dev' },
@@ -102,7 +102,7 @@ const { values: args } = parseArgs({
 
 const DATA_FORMAT = 1;
 const here = dirname(fileURLToPath(import.meta.url));
-const packName = `AuctionLedger_Data_${args.region.toUpperCase()}`;
+const packName = `Touchstone_Data_${args.region.toUpperCase()}`;
 const out = args.out || join('addon', packName, 'Data.lua');
 
 // The daily series of an item, in the order of its string.
@@ -142,7 +142,7 @@ const lastScan = Math.max(lastDailyScan ?? Date.parse(`${newestDay}T24:00:00Z`) 
 const lines = [
   '-- Generated by collector/build-lua.mjs. Do not edit.',
   '-- Source: Blizzard Entertainment (Battle.net Game Data API).',
-  'AuctionLedger_Data = {',
+  'Touchstone_Data = {',
   `  format = ${DATA_FORMAT},`,
   `  region = ${luaString(args.region)},`,
   `  generated = ${Math.floor(Date.now() / 1000)},`,
@@ -162,7 +162,7 @@ const lines = [
   ] : []),
   '  houses = {},',
   '}',
-  'local H = AuctionLedger_Data.houses',
+  'local H = Touchstone_Data.houses',
 ];
 // One function per table keeps each function's constant table small.
 let itemCount = 0;
@@ -217,18 +217,18 @@ const crafting = args.recipes && existsSync(args.recipes) ? readRecipes(args.rec
 if (args.recipes && !crafting) console.log(`No recipes in ${args.recipes}: the addon shows no crafting costs`);
 const recipeIds = crafting ? recipeItemIds(crafting.recipes) : new Set();
 if (crafting) {
-  lines.push('do local function load() AuctionLedger_Data.professions = {');
+  lines.push('do local function load() Touchstone_Data.professions = {');
   for (const p of crafting.professions) lines.push(`[${p.id}]=${luaString(`${p.icon ?? ''};${p.name}`)},`);
   lines.push('} end load() end');
   const recipes = [...crafting.recipes].sort((a, b) => a.id - b.id);
-  lines.push('do local function load() AuctionLedger_Data.recipes = {');
+  lines.push('do local function load() Touchstone_Data.recipes = {');
   for (const r of recipes) {
     const fields = [r.profession, r.crafted ?? '', r.quantity[0], r.quantity[1], r.skill ?? '',
       r.reagents.flat().join(','), (r.taughtBy ?? []).join(','), r.name];
     lines.push(`[${r.id}]=${luaString(fields.join(';'))},`);
   }
   lines.push('} end load() end');
-  lines.push('do local function load() AuctionLedger_Data.recipeTexts = {');
+  lines.push('do local function load() Touchstone_Data.recipeTexts = {');
   for (const r of recipes) {
     if (r.crafted == null && r.description) lines.push(`[${r.id}]=${luaString(r.description)},`);
   }
@@ -237,10 +237,10 @@ if (crafting) {
 
 const named = [...new Set([...listedIds, ...recipeIds])].filter((id) => catalog.has(id)).sort((a, b) => a - b);
 if (named.length > 0) {
-  lines.push('do local function load() AuctionLedger_Data.names = {');
+  lines.push('do local function load() Touchstone_Data.names = {');
   for (const id of named) lines.push(`[${id}]=${luaString(catalog.get(id).name)},`);
   lines.push('} end load() end');
-  lines.push('do local function load() AuctionLedger_Data.qualities = {');
+  lines.push('do local function load() Touchstone_Data.qualities = {');
   for (const id of named) {
     const { quality } = catalog.get(id);
     if (quality != null && quality !== 1) lines.push(`[${id}]=${quality},`);
@@ -265,17 +265,17 @@ if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMM
 // The data pack's TOC. Its Interface line is the addon's, so a client that
 // loads the addon also loads the pack.
 function packToc() {
-  const baseToc = readFileSync(join(here, '..', 'addon', 'AuctionLedger', 'AuctionLedger.toc'), 'utf8');
+  const baseToc = readFileSync(join(here, '..', 'addon', 'Touchstone', 'Touchstone.toc'), 'utf8');
   const iface = /^## Interface: *(\S+)/m.exec(baseToc)?.[1];
-  if (!iface) throw new Error('No Interface line in addon/AuctionLedger/AuctionLedger.toc');
+  if (!iface) throw new Error('No Interface line in addon/Touchstone/Touchstone.toc');
   const region = args.region.toUpperCase();
   return [
     `## Interface: ${iface}`,
-    `## Title: Auction Ledger Data (${region})`,
-    `## Notes: Auction house prices of the ${region} region for Auction Ledger, ${dates[0]} to ${dates.at(-1)}. ` +
+    `## Title: Touchstone Data (${region})`,
+    `## Notes: Auction house prices of the ${region} region for Touchstone, ${dates[0]} to ${dates.at(-1)}. ` +
       'Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.',
     `## Version: ${args.version}`,
-    '## Dependencies: AuctionLedger',
+    '## Dependencies: Touchstone',
     '## LoadOnDemand: 1',
     '',
     'Data.lua',

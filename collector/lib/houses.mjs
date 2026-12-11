@@ -6,7 +6,7 @@
 // region. The API does not say which ruleset a house belongs to (each ruleset
 // lists every house). Source: a post in Blizzard's API forum (topic 60822,
 // 2026-11-26); the Normal Horde house was confirmed in game on 2026-11-28.
-// The addon has the same table (RULESET_HOUSES in AuctionLedger.lua).
+// The addon has the same table (RULESET_HOUSES in Touchstone.lua).
 export const RULESET_HOUSES = {
   'Normal': [111, 114, 117],
   'PvP': [110, 113, 116],

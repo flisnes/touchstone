@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-Installs Auction Ledger and the data pack of one region from the latest
+Installs Touchstone and the data pack of one region from the latest
 release into a WoW AddOns folder.
 
 .DESCRIPTION
-The latest release has the addon (AuctionLedger-<version>.zip, with the
-folders AuctionLedger and AuctionLedger_Cache) and one data pack per region
-(AuctionLedger_Data_<REGION>-<date>.zip). This installs the addon and the data
+The latest release has the addon (Touchstone-<version>.zip, with the
+folders Touchstone and Touchstone_Cache) and one data pack per region
+(Touchstone_Data_<REGION>-<date>.zip). This installs the addon and the data
 pack of -Region, replacing the installed copies. Saved settings, the trade log
 and kept hourly prices stay: they are in the game's saved variables. Run it
 daily for the newest prices.
@@ -17,7 +17,7 @@ daily for the newest prices.
 param(
     [Parameter(Mandatory)] [string] $AddOnsPath,
     [ValidateSet('eu', 'us', 'kr', 'tw')] [string] $Region = 'eu',
-    [string] $Repo = 'flisnes/wow-auction-ledger'
+    [string] $Repo = 'flisnes/touchstone'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -25,10 +25,10 @@ $ProgressPreference = 'SilentlyContinue'
 if (-not (Test-Path $AddOnsPath)) { throw "AddOns folder not found: $AddOnsPath" }
 
 $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" `
-    -Headers @{ 'User-Agent' = 'auction-ledger-updater' }
-$pack = "AuctionLedger_Data_$($Region.ToUpper())"
+    -Headers @{ 'User-Agent' = 'touchstone-updater' }
+$pack = "Touchstone_Data_$($Region.ToUpper())"
 $wanted = @(
-    @{ Folders = 'AuctionLedger', 'AuctionLedger_Cache'; Pattern = 'AuctionLedger-*.zip' },
+    @{ Folders = 'Touchstone', 'Touchstone_Cache'; Pattern = 'Touchstone-*.zip' },
     @{ Folders = @($pack); Pattern = "$pack-*.zip" }
 )
 

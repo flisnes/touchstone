@@ -1,4 +1,4 @@
--- The chart of an item's prices, for the Ledger window and the auction house
+-- The chart of an item's prices, for the Touchstone window and the auction house
 -- window, and its small form without axes (a sparkline).
 --
 -- A chart has a price panel and, below it, a panel with the units sold as

@@ -1,4 +1,4 @@
-// Auction Ledger website. Reads the JSON written by collector/build-site.mjs.
+// Touchstone website. Reads the JSON written by collector/build-site.mjs.
 // State lives in the URL hash: #<region>/<house key>/<item id>, or
 // #<region>/<house key>/r<recipe id> for a recipe.
 import { MIN_COMPARE_DAYS, RECENT_DAYS, SIGNALS, marketSignal, marketStats } from './market.mjs';
@@ -205,7 +205,7 @@ async function route() {
 
 function loadPrefs() {
   try {
-    return JSON.parse(localStorage.getItem('auction-ledger') ?? '{}');
+    return JSON.parse(localStorage.getItem('touchstone') ?? '{}');
   } catch {
     return {};
   }
@@ -213,7 +213,7 @@ function loadPrefs() {
 
 function savePrefs(prefs) {
   try {
-    localStorage.setItem('auction-ledger', JSON.stringify(prefs));
+    localStorage.setItem('touchstone', JSON.stringify(prefs));
   } catch {
     // Storage blocked: the hash still carries the state.
   }

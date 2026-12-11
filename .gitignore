@@ -6,5 +6,4 @@ snapshots/
 data/
 dist/
 _site/
-addon/AuctionLedger/Data.lua
-addon/AuctionLedger_Data_*/
+addon/Touchstone_Data_*/

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Auction Ledger uses the Blizzard Battle.net Game Data API with application credentials only. No player logs in through it.
+Touchstone uses the Blizzard Battle.net Game Data API with application credentials only. No player logs in through it.
 
 ## What is collected
 
@@ -16,7 +16,7 @@ Public auction house listings for World of Warcraft: Forever: auction id, item i
 
 ## Who receives it
 
-The data is published in this repository, on the website and in the Auction Ledger addon, free of charge, for players' personal use. It is not sold, licensed or transferred to anyone, and it is not used for advertising.
+The data is published in this repository, on the website and in the Touchstone addon, free of charge, for players' personal use. It is not sold, licensed or transferred to anyone, and it is not used for advertising.
 
 ## The website
 

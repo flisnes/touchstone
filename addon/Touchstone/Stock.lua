@@ -32,7 +32,7 @@ local db
 local character
 local bankOpen, mailOpen, auctionsOpen = false, false, false
 local bagsDue = false
-local trace = {}        -- [place] = what the last reading of it found, for /ledger stock info
+local trace = {}        -- [place] = what the last reading of it found, for /touchstone stock info
 
 local PLACES = { "bags", "bank", "mail", "auctions" }
 local PLACE_TEXT = { bags = "in bags", bank = "in the bank", mail = "in the mailbox", auctions = "on auction" }
@@ -378,7 +378,7 @@ ns.stock = {
 	end,
 }
 
--- /ledger stock opens the view. /ledger stock info tells what was read, to
+-- /touchstone stock opens the view. /touchstone stock info tells what was read, to
 -- find out why an item is not counted.
 ns.commands.stock = function(arg)
 	if strtrim(arg or ""):lower() ~= "info" then

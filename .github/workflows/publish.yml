@@ -112,7 +112,7 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
         run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
 
-      # One data pack per region: the addon AuctionLedger_Data_<REGION>
+      # One data pack per region: the addon Touchstone_Data_<REGION>
       # (collector/build-lua.mjs), zipped on its own, with the daily prices of
       # the window, the hourly prices of the last days, the item names and the
       # recipes. A region without daily aggregates in the window gets no pack.
@@ -123,7 +123,7 @@ jobs:
           echo "VERSION=${version}" >> "$GITHUB_ENV"
           mkdir -p dist
           for region in $(jq -r '.[]' <<< "$REGIONS"); do
-            pack="AuctionLedger_Data_${region^^}"
+            pack="Touchstone_Data_${region^^}"
             node collector/build-lua.mjs --region "$region" --data data \
               --names out/catalog.json.gz --recipes out/catalog.json.gz \
               --out "addon/${pack}/Data.lua" --version "$version"
@@ -133,15 +133,15 @@ jobs:
           done
 
       # The addon itself, from this commit, so that one release has all a
-      # player needs: AuctionLedger and AuctionLedger_Cache, the storage for
+      # player needs: Touchstone and Touchstone_Cache, the storage for
       # kept hourly prices. Its version is the newest v* tag (git describe),
       # not the date: it changes only with the code.
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
         run: |
           addon_version=$(git describe --tags --match 'v*' 2>/dev/null || echo "0.0.0-$(git rev-parse --short HEAD)")
-          sed -i "s/@version@/${addon_version}/" addon/AuctionLedger/AuctionLedger.toc addon/AuctionLedger_Cache/AuctionLedger_Cache.toc
-          (cd addon && zip -q -r "../dist/AuctionLedger-${addon_version}.zip" AuctionLedger AuctionLedger_Cache)
+          sed -i "s/@version@/${addon_version}/" addon/Touchstone/Touchstone.toc addon/Touchstone_Cache/Touchstone_Cache.toc
+          (cd addon && zip -q -r "../dist/Touchstone-${addon_version}.zip" Touchstone Touchstone_Cache)
           echo "ADDON_VERSION=${addon_version}" >> "$GITHUB_ENV"
 
       - name: Publish release
@@ -150,13 +150,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="data-${VERSION}"
-          regions=$(ls dist | sed -n 's/^AuctionLedger_Data_\([A-Z]*\)-.*\.zip$/\1/p' | paste -sd, - | sed 's/,/, /g')
+          regions=$(ls dist | sed -n 's/^Touchstone_Data_\([A-Z]*\)-.*\.zip$/\1/p' | paste -sd, - | sed 's/,/, /g')
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" dist/*.zip --clobber
           else
             gh release create "$tag" dist/*.zip --latest \
               --title "Price data ${VERSION}" \
-              --notes "Auction Ledger ${ADDON_VERSION} (AuctionLedger-${ADDON_VERSION}.zip) and one data pack per region (AuctionLedger_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION} and hourly prices for the last 7 of them. Install the addon (both of its folders) and the data pack of your region. Source: Blizzard Entertainment."
+              --notes "Touchstone ${ADDON_VERSION} (Touchstone-${ADDON_VERSION}.zip) and one data pack per region (Touchstone_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION} and hourly prices for the last 7 of them. Install the addon (both of its folders) and the data pack of your region. Source: Blizzard Entertainment."
           fi
 
       # The website steps run even if the addon steps failed: each deploy

@@ -26,7 +26,7 @@ Preferred pair: robust z-score and percentile rank.
 
 ### Status
 
-The data side is implemented: every metric above is computed for the daily median and the daily typical lowest listing, and shipped in `Data.lua` (format in `collector/build-lua.mjs`). The addon reads the statistics by name (`ns.prices.stats`), and the Ledger window shows the percent from the usual lowest listing and the rank among the days. Statistics are shown only while the whole window is within 30 days by the player's clock (`DATA.days[1] >= cutoffDay()`): unlike the series, they cannot drop the expired days. Remaining:
+The data side is implemented: every metric above is computed for the daily median and the daily typical lowest listing, and shipped in `Data.lua` (format in `collector/build-lua.mjs`). The addon reads the statistics by name (`ns.prices.stats`), and the Touchstone window shows the percent from the usual lowest listing and the rank among the days. Statistics are shown only while the whole window is within 30 days by the player's clock (`DATA.days[1] >= cutoffDay()`): unlike the series, they cannot drop the expired days. Remaining:
 
 - A verdict in the tooltip.
 - The robust z-score. Handle `mad` or `resMad` equal to 0 (stable prices): use a floor such as 1% of the median.
@@ -39,7 +39,7 @@ The data side is implemented: every metric above is computed for the daily media
 
 ### Reading the player's AH search
 
-Implemented 2026-12-06 for the cheapest auction (`addon/AuctionLedger/Live.lua`): it is read from the results of every item search, and the Ledger window sends a search of its own for the item it shows (`SendSellSearchQuery` for weapons and armour, so that all variants are covered, `SendSearchQuery` for the rest, with an item key written out without an item level; if no results are announced it looks for them anyway and then tries the other search). `/ledger live` prints what was sent and what came back. The window's pill says "Connected" and the chart ends with the price now; readings are kept in `db.seen` until the data has a newer scan. The house of a reading comes from `UnitFactionGroup("npc")`. To check in game: that faction auctioneers report their faction and neutral ones none, and that the window's own search gets an answer (the first version, which used `MakeItemKey` and `GetItemCommodityStatus`, got none in game on 2026-12-06). A search sent while the auction house window shows another item leaves that view intact (checked in game). Not built yet from the UI plan: "Cheapest now" in the tiles and the verdict, the readout inside the auction house window, and the auctioneer's house for the tooltips.
+Implemented 2026-12-06 for the cheapest auction (`addon/Touchstone/Live.lua`): it is read from the results of every item search, and the Touchstone window sends a search of its own for the item it shows (`SendSellSearchQuery` for weapons and armour, so that all variants are covered, `SendSearchQuery` for the rest, with an item key written out without an item level; if no results are announced it looks for them anyway and then tries the other search). `/touchstone live` prints what was sent and what came back. The window's pill says "Connected" and the chart ends with the price now; readings are kept in `db.seen` until the data has a newer scan. The house of a reading comes from `UnitFactionGroup("npc")`. To check in game: that faction auctioneers report their faction and neutral ones none, and that the window's own search gets an answer (the first version, which used `MakeItemKey` and `GetItemCommodityStatus`, got none in game on 2026-12-06). A search sent while the auction house window shows another item leaves that view intact (checked in game). Not built yet from the UI plan: "Cheapest now" in the tiles and the verdict, the readout inside the auction house window, and the auctioneer's house for the tooltips.
 
 Earlier notes: feasible (Auctionator does it). Unknown: which AH API the Forever client exposes. The web API splits items and commodities like retail, so the client probably uses `C_AuctionHouse` with `COMMODITY_SEARCH_RESULTS_UPDATED` and `ITEM_SEARCH_RESULTS_UPDATED`. Classic Era uses `QueryAuctionItems` and `GetAuctionItemInfo`. Check in game with `/dump C_AuctionHouse`.
 
@@ -59,15 +59,15 @@ A Horde character on the Normal ruleset needs only that ruleset's Horde and Blac
 
 - Split the data into one load-on-demand addon per house (`## LoadOnDemand: 1`). The main addon calls `C_AddOns.LoadAddOn` (or `LoadAddOn`) for the two houses it needs at login.
 - Size: about 7,000 + 4,000 items, roughly 2 MB for 29 days, instead of about 11 MB for all houses.
-- The house is known at login: the addon reads the ruleset with `C_GameRules.IsGameRuleActive` and has a table of house ids per ruleset (`RULESET_HOUSES` in `AuctionLedger.lua`; sources in the README, "Auction houses"). `/ledger house` overrides it.
+- The house is known at login: the addon reads the ruleset with `C_GameRules.IsGameRuleActive` and has a table of house ids per ruleset (`RULESET_HOUSES` in `Touchstone.lua`; sources in the README, "Auction houses"). `/touchstone house` overrides it.
 - Open: the Blackwater house is used at neutral auctioneers. Load it when the auction house opens there, or always.
 
 ## 3. Detailed hourly data for development
 
 Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 12 MB per EU scan and 9 MB per US scan, one per hour since 4 Dec 2026 (every two hours before), about 15 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
 - Use: time-of-day patterns, how quickly cheap listings sell (auction ids are kept), whether the addon would gain from more than one value per day, and random-suffix prices (bonus lists are kept).
-- Hourly prices (implemented 2026-12-06): `aggregate.mjs` writes `hourly/<region>/<day>.json.gz` on the `data` branch for the last 7 days, with the median of each scan per house and item (`collector/lib/hourly.mjs`), and `build-lua.mjs` puts them into the data pack, one part per day. The Ledger window's chart has "Hourly" next to the daily choices. For EU, 7 days are about 56 MB of `Data.lua` (9 MB zipped) on top of the daily data; the addon frees the hourly prices of the other rulesets' houses after login.
-- Kept hourly prices (implemented 2026-12-06): with the setting "Keep the hourly prices for a month" the addon copies the hourly prices of the houses in use from each new pack into the saved variables of `AuctionLedger_Cache` and keeps them for 30 days, about 0.95 MB a day for a house. Design in `AuctionLedger.lua`, "Keeping hourly prices". Not measured yet: how much slower login, logout and `/reload` get in the game.
+- Hourly prices (implemented 2026-12-06): `aggregate.mjs` writes `hourly/<region>/<day>.json.gz` on the `data` branch for the last 7 days, with the median of each scan per house and item (`collector/lib/hourly.mjs`), and `build-lua.mjs` puts them into the data pack, one part per day. The Touchstone window's chart has "Hourly" next to the daily choices. For EU, 7 days are about 56 MB of `Data.lua` (9 MB zipped) on top of the daily data; the addon frees the hourly prices of the other rulesets' houses after login.
+- Kept hourly prices (implemented 2026-12-06): with the setting "Keep the hourly prices for a month" the addon copies the hourly prices of the houses in use from each new pack into the saved variables of `Touchstone_Cache` and keeps them for 30 days, about 0.95 MB a day for a house. Design in `Touchstone.lua`, "Keeping hourly prices". Not measured yet: how much slower login, logout and `/reload` get in the game.
 - Still open: a lowest listing per scan next to the median, hourly values for the website, and loading only the houses of the character's ruleset (section 2), which matters more now that the pack is larger.
 
 ## 4. Sales, peak hours and saturation from the scans
@@ -93,13 +93,13 @@ Measured on the EU scans of 2026-11-30 to 2026-12-02 (37 scans, 540 scan pairs o
 
 Status: the tracking is in the collector (`collector/lib/sales.mjs`, run by `aggregate.mjs`) with one refinement: a loss priced above an identical auction that stayed in both scans counts as a cancel, for item auctions too (identical: same item, bonus lists and modifiers). The daily aggregates hold the units sold and the median sale price per item and house, and the website shows them with the trends and signals of `collector/lib/market.mjs`. On 2026-12-04, hourly scans counted about 25% more units than every second of the same scans.
 
-The addon has the daily lowest listing, units sold and sale price series and the market metrics in `Data.lua`, and the Ledger window shows them: the units sold as bars in a panel of their own under the prices, not on a second axis.
+The addon has the daily lowest listing, units sold and sale price series and the market metrics in `Data.lua`, and the Touchstone window shows them: the units sold as bars in a panel of their own under the prices, not on a second axis.
 
 Still to build: a 24-slot profile of the day, and in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"). The stock turns over in hours here, so "hours of stock" reads better than days.
 
 ## 5. The account's ledger and stock
 
-Implemented 2026-12-06 (`Account.lua`, `Stock.lua`, `Trades.lua`): the characters of one region and ruleset count as one, mail between them is logged as sent, sales to vendors are recorded, and the view "Stock" values what the characters hold against what was paid. Not checked in game yet; `/ledger stock info` tells which containers were read. To check there: the container numbers of the bank, whether the bank and the mailbox are read on opening, whether `QueryOwnedAuctions` sent at the auctioneer gets an answer without disturbing the price reading of `Live.lua`, and vendor sales with an addon that sells and repairs in the same moment.
+Implemented 2026-12-06 (`Account.lua`, `Stock.lua`, `Trades.lua`): the characters of one region and ruleset count as one, mail between them is logged as sent, sales to vendors are recorded, and the view "Stock" values what the characters hold against what was paid. Not checked in game yet; `/touchstone stock info` tells which containers were read. To check there: the container numbers of the bank, whether the bank and the mailbox are read on opening, whether `QueryOwnedAuctions` sent at the auctioneer gets an answer without disturbing the price reading of `Live.lua`, and vendor sales with an addon that sells and repairs in the same moment.
 
 Open:
 
@@ -109,9 +109,9 @@ Open:
 - Purchases from vendors (thread, vials) and trades in the trade window.
 - Auctions that expired are counted among the auctions until the character visits an auctioneer again.
 
-## 6. Buying and selling from the Ledger window
+## 6. Buying and selling from the Touchstone window
 
-Implemented 2026-12-10 (`Auctions.lua`, with the auctions given out by `Live.lua`): at an auctioneer every item in the Ledger window has the views "Buy" and "Sell", and the list at the left can show the bags. Built from the game's own auction house code for this client (the `Camelot` and `Classic` parts of `Blizzard_AuctionHouseUI` in the public interface source) and its API documentation, and tested with a fake auction house only.
+Implemented 2026-12-10 (`Auctions.lua`, with the auctions given out by `Live.lua`): at an auctioneer every item in the Touchstone window has the views "Buy" and "Sell", and the list at the left can show the bags. Built from the game's own auction house code for this client (the `Camelot` and `Classic` parts of `Blizzard_AuctionHouseUI` in the public interface source) and its API documentation, and tested with a fake auction house only.
 
 What the game allows decides the design:
 
@@ -120,7 +120,7 @@ What the game allows decides the design:
 - After an item purchase fails, the auctions are read again. If the auction is gone, it was sold and the next is lined up; if it is still there, the purchase was refused and the game's error text is shown.
 - The game's auction house window calls `C_AuctionHouse.CloseAuctionHouse()` when it is hidden, so the views work only while that window is open.
 
-To check in game, with `/ledger live` for what was sent and what came back:
+To check in game, with `/touchstone live` for what was sent and what came back:
 
 - That a commodity quote arrives and is confirmed without a second click, and that the purchase arrives in the mailbox.
 - That `AUCTION_HOUSE_PURCHASE_COMPLETED` and `AUCTION_HOUSE_AUCTION_CREATED` arrive; without them the views say after 6 seconds that the auction house did not answer.
@@ -151,7 +151,7 @@ Goal: players get the daily data through the CurseForge app or WowUp, with no sc
 3. Old versions stay downloadable, which conflicts with the 30-day rule (API terms 2(t)). The upload API probably cannot delete files. Mitigations: the addon already hides days older than 30 days by the player's clock; archive or delete old files on the site periodically.
 4. Opt the project out of CurseForge author rewards. The API terms forbid using the Data for monetization (2(i)) and ads attached to the application (2(c)).
 5. Size: a daily download of 2 to 3 MB per player (about 11 MB unpacked). Per-house loading (section 2) does not reduce the download, only what the game loads.
-6. Split into the addon and data packs. Done: `AuctionLedger` holds the code and no Blizzard data, and `AuctionLedger_Data_<REGION>` (EU, US, KR, TW) are load-on-demand addons with `Data.lua`, built daily by `collector/build-lua.mjs`. The addon loads the pack of the player's region (`GetCurrentRegionName`, else `GetCurrentRegion`) and checks the pack's `format` against `DATA_FORMAT_MIN`/`MAX`. The daily release has the addon zip (version from the newest `v*` tag) and one zip per region pack.
+6. Split into the addon and data packs. Done: `Touchstone` holds the code and no Blizzard data, and `Touchstone_Data_<REGION>` (EU, US, KR, TW) are load-on-demand addons with `Data.lua`, built daily by `collector/build-lua.mjs`. The addon loads the pack of the player's region (`GetCurrentRegionName`, else `GetCurrentRegion`) and checks the pack's `format` against `DATA_FORMAT_MIN`/`MAX`. The daily release has the addon zip (version from the newest `v*` tag) and one zip per region pack.
 
 The GitHub release and `tools/update-addon.ps1` stay as a fallback.
 

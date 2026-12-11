@@ -403,7 +403,7 @@ end
 
 --------------------------------------------------------------------------
 -- The trade view: the table of trades or of the stock, shown in the
--- /ledger trades window and in the Ledger tab of the auction house window
+-- /touchstone trades window and in the Touchstone tab of the auction house window
 -- (Ledger.lua).
 
 local VIEWS = { { "items", "Items" }, { "categories", "Categories" }, { "log", "Log" }, { "stock", "Stock" } }
@@ -422,7 +422,7 @@ local BASE_WIDTH = 628
 local GRAY_TEXT = "|cff9d9d9d%s|r"
 local NO_TRADES = "No trades recorded. A purchase or sale is recorded when you collect its mail."
 local NO_STOCK = "Nothing to show yet. The addon counts what is in your bags, and what is in your bank, your mailbox and your auctions when you open them, on each character."
-local PAID_POPUP = "AUCTIONLEDGER_PAID"
+local PAID_POPUP = "TOUCHSTONE_PAID"
 local views = {}      -- every trade view built
 local firstView = "items"   -- the view a new trade view starts with
 
@@ -544,7 +544,7 @@ StaticPopupDialogs[PAID_POPUP] = {
 	end,
 }
 
--- A click on a row shows the item's prices in the Ledger window. A right
+-- A click on a row shows the item's prices in the Touchstone window. A right
 -- click on a row of the stock asks what was paid for the item.
 local function onRowClick(row, button)
 	if type(row.item) ~= "number" then return end
@@ -777,7 +777,7 @@ ns.trades = {
 			if f.view == "stock" and f:IsVisible() then rebuild(f) end
 		end
 	end,
-	-- Opens the Ledger window on a view of the trades: "items", "categories",
+	-- Opens the Touchstone window on a view of the trades: "items", "categories",
 	-- "log" or "stock".
 	show = function(view)
 		firstView = view

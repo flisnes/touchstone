@@ -8,7 +8,7 @@
 # adds one line to dispatch.log next to the token.
 set -euo pipefail
 
-repo=${AUCTION_LEDGER_REPO:-flisnes/wow-auction-ledger}
+repo=${AUCTION_LEDGER_REPO:-flisnes/touchstone}
 ref=${AUCTION_LEDGER_REF:-main}
 dir=${XDG_CONFIG_HOME:-$HOME/.config}/auction-ledger
 header=$dir/auth-header

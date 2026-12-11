@@ -1,9 +1,0 @@
-## Interface: 16001
-## Title: Auction Ledger Cache
-## Notes: Storage for the hourly prices that Auction Ledger keeps when "Keep hourly prices" is on in its settings. Loaded only then. Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.
-## Version: @version@
-## Dependencies: AuctionLedger
-## LoadOnDemand: 1
-## SavedVariables: AuctionLedgerCache
-
-Cache.lua
