@@ -18,9 +18,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Repository variables: REGIONS (JSON array) to aggregate and ship as data
-  # packs, ADDON_REGION for the item names and tooltips.
+  # Repository variables: REGIONS (JSON array) to aggregate, for the website,
+  # PACK_REGIONS for those that get a data pack, ADDON_REGION for the item
+  # names and tooltips. KR and TW get no data pack yet: the addon's item
+  # names and search are English.
   REGIONS: ${{ vars.REGIONS || '["eu","us","kr","tw"]' }}
+  PACK_REGIONS: ${{ vars.PACK_REGIONS || '["eu","us"]' }}
   ADDON_REGION: ${{ vars.ADDON_REGION || 'eu' }}
   GH_REPO: ${{ github.repository }}
   # Private repository holding the scans (see collect.yml).
@@ -112,7 +115,7 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
         run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
 
-      # One data pack per region: the addon Touchstone_Data_<REGION>
+      # One data pack per region of PACK_REGIONS: the addon Touchstone_Data_<REGION>
       # (collector/build-lua.mjs), zipped on its own, with the daily prices of
       # the window, the item names and the recipes. The hourly prices are held
       # back from the packs (--hourly-days 0); they are still aggregated above.
@@ -123,7 +126,7 @@ jobs:
           version=$(date -u +%F)
           echo "VERSION=${version}" >> "$GITHUB_ENV"
           mkdir -p dist
-          for region in $(jq -r '.[]' <<< "$REGIONS"); do
+          for region in $(jq -r '.[]' <<< "$PACK_REGIONS"); do
             pack="Touchstone_Data_${region^^}"
             node collector/build-lua.mjs --region "$region" --data data \
               --names out/catalog.json.gz --recipes out/catalog.json.gz --hourly-days 0 \

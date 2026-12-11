@@ -5,7 +5,7 @@ Auction house price history for World of Warcraft: Forever, as an in-game addon 
 - **Addon:** prices in item tooltips, a Touchstone window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/touchstone/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
-Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon gets its prices from a data pack: one per region (EU, US, KR, TW), published daily.
+Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon gets its prices from a data pack: one for the EU region and one for US, published daily. KR and TW are on the website only for now.
 
 Data source: Blizzard Entertainment. Touchstone is not affiliated with or endorsed by Blizzard Entertainment. See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
 
@@ -14,7 +14,7 @@ Data source: Blizzard Entertainment. Touchstone is not affiliated with or endors
 The addon comes in two parts, both in the [latest release](https://github.com/flisnes/touchstone/releases/latest):
 
 - `Touchstone-<version>.zip`: the addon itself, in the folder `Touchstone`. It changes only when the addon does.
-- `Touchstone_Data_<region>-<date>.zip`: the prices of one region (`EU`, `US`, `KR` or `TW`). A new one comes out every day.
+- `Touchstone_Data_<region>-<date>.zip`: the prices of one region (`EU` or `US`). A new one comes out every day.
 
 1. Download the addon and the data pack of your region.
 2. Extract both into `<WoW folder>\_forever_\Interface\AddOns`, so that the folders `AddOns\Touchstone` and, for example, `AddOns\Touchstone_Data_EU` exist.
@@ -78,7 +78,7 @@ The website lists the items of one auction house with the typical lowest listing
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days and not part of the data packs yet), builds a data pack per region, publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days and not part of the data packs yet), builds the data packs (EU and US), publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
 
 A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `Touchstone`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag.
 
