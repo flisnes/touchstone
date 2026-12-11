@@ -2,6 +2,7 @@
   "name": "touchstone",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Auction house price history for WoW Forever, collected from the Battle.net API.",
   "engines": {

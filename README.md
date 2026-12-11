@@ -97,3 +97,7 @@ A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file
 | `.github/workflows/` | collection, daily publishing and tests |
 
 The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, publishes only the latest release, and replaces the website every day. The data packs hold Blizzard data, so they are published only where old ones can be deleted automatically, which is GitHub releases for now. The addon itself holds none.
+
+## License
+
+The code of this project is under the [MIT License](LICENSE). The price data in the data packs and on the website comes from Blizzard Entertainment and is not covered by it.
