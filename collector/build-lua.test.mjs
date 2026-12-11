@@ -257,10 +257,9 @@ test('Data.lua holds the values the website shows', () => {
   }
 });
 
-test('the addon, its cache and the data packs are for the same client', () => {
+test('the addon has an interface number for the data packs to take', () => {
   const iface = (path) => /^## Interface: *(\S+)/m.exec(readFileSync(join(here, '..', 'addon', path), 'utf8'))?.[1];
   assert.ok(iface('Touchstone/Touchstone.toc'));
-  assert.equal(iface('Touchstone_Cache/Touchstone_Cache.toc'), iface('Touchstone/Touchstone.toc'));
 });
 
 test('an aggregate without lastScan gives the end of its day', () => {

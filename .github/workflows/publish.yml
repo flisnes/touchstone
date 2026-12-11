@@ -114,8 +114,9 @@ jobs:
 
       # One data pack per region: the addon Touchstone_Data_<REGION>
       # (collector/build-lua.mjs), zipped on its own, with the daily prices of
-      # the window, the hourly prices of the last days, the item names and the
-      # recipes. A region without daily aggregates in the window gets no pack.
+      # the window, the item names and the recipes. The hourly prices are held
+      # back from the packs (--hourly-days 0); they are still aggregated above.
+      # A region without daily aggregates in the window gets no pack.
       - name: Build data packs
         id: lua
         run: |
@@ -125,7 +126,7 @@ jobs:
           for region in $(jq -r '.[]' <<< "$REGIONS"); do
             pack="Touchstone_Data_${region^^}"
             node collector/build-lua.mjs --region "$region" --data data \
-              --names out/catalog.json.gz --recipes out/catalog.json.gz \
+              --names out/catalog.json.gz --recipes out/catalog.json.gz --hourly-days 0 \
               --out "addon/${pack}/Data.lua" --version "$version"
             if [ -f "addon/${pack}/Data.lua" ]; then
               (cd addon && zip -q -r "../dist/${pack}-${version}.zip" "$pack")
@@ -133,16 +134,15 @@ jobs:
           done
 
       # The addon itself, from this commit, so that one release has all a
-      # player needs: Touchstone and Touchstone_Cache, the storage for
-      # kept hourly prices. Its version is the newest v* tag (git describe),
-      # not the date: it changes only with the code.
+      # player needs. Its version is the newest v* tag (git describe), not the
+      # date: it changes only with the code.
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
         run: |
           addon_version=$(git describe --tags --match 'v*' 2>/dev/null || echo "0.0.0-$(git rev-parse --short HEAD)")
-          sed -i "s/@version@/${addon_version}/" addon/Touchstone/Touchstone.toc addon/Touchstone_Cache/Touchstone_Cache.toc
+          sed -i "s/@version@/${addon_version}/" addon/Touchstone/Touchstone.toc
           cp LICENSE addon/Touchstone/LICENSE
-          (cd addon && zip -q -r "../dist/Touchstone-${addon_version}.zip" Touchstone Touchstone_Cache)
+          (cd addon && zip -q -r "../dist/Touchstone-${addon_version}.zip" Touchstone)
           echo "ADDON_VERSION=${addon_version}" >> "$GITHUB_ENV"
 
       - name: Publish release
@@ -157,7 +157,7 @@ jobs:
           else
             gh release create "$tag" dist/*.zip --latest \
               --title "Price data ${VERSION}" \
-              --notes "Touchstone ${ADDON_VERSION} (Touchstone-${ADDON_VERSION}.zip) and one data pack per region (Touchstone_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION} and hourly prices for the last 7 of them. Install the addon (both of its folders) and the data pack of your region. Source: Blizzard Entertainment."
+              --notes "Touchstone ${ADDON_VERSION} (Touchstone-${ADDON_VERSION}.zip) and one data pack per region (Touchstone_Data_<region>-${VERSION}.zip, for ${regions}) with daily auction house medians and price statistics for the 29 days before ${VERSION}. Install the addon and the data pack of your region. Source: Blizzard Entertainment."
           fi
 
       # The website steps run even if the addon steps failed: each deploy

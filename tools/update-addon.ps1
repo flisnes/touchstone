@@ -5,10 +5,10 @@ release into a WoW AddOns folder.
 
 .DESCRIPTION
 The latest release has the addon (Touchstone-<version>.zip, with the
-folders Touchstone and Touchstone_Cache) and one data pack per region
+folder Touchstone) and one data pack per region
 (Touchstone_Data_<REGION>-<date>.zip). This installs the addon and the data
-pack of -Region, replacing the installed copies. Saved settings, the trade log
-and kept hourly prices stay: they are in the game's saved variables. Run it
+pack of -Region, replacing the installed copies. Saved settings and the trade log
+stay: they are in the game's saved variables. Run it
 daily for the newest prices.
 
 .EXAMPLE
@@ -28,7 +28,7 @@ $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest
     -Headers @{ 'User-Agent' = 'touchstone-updater' }
 $pack = "Touchstone_Data_$($Region.ToUpper())"
 $wanted = @(
-    @{ Folders = 'Touchstone', 'Touchstone_Cache'; Pattern = 'Touchstone-*.zip' },
+    @{ Folders = @('Touchstone'); Pattern = 'Touchstone-*.zip' },
     @{ Folders = @($pack); Pattern = "$pack-*.zip" }
 )
 

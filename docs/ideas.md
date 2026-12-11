@@ -64,6 +64,8 @@ A Horde character on the Normal ruleset needs only that ruleset's Horde and Blac
 
 ## 3. Detailed hourly data for development
 
+Held back from the first release: the hourly prices in the data pack, the setting that keeps them for a month and the folder `Touchstone_Cache` are on the branch `held-back-features`. The release line aggregates the hourly prices and leaves them out of the packs.
+
 Implemented: full scans for all four regions are kept for 29 days as release assets in the private repository `auction-ledger-data` (see "Scans and backfill" in the README). About 12 MB per EU scan and 9 MB per US scan, one per hour since 4 Dec 2026 (every two hours before), about 15 GB in total for 29 days. The workflows write there with a fine-grained token (secret `DATA_REPO_TOKEN`), which expires and must be renewed.
 - Use: time-of-day patterns, how quickly cheap listings sell (auction ids are kept), whether the addon would gain from more than one value per day, and random-suffix prices (bonus lists are kept).
 - Hourly prices (implemented 2026-12-06): `aggregate.mjs` writes `hourly/<region>/<day>.json.gz` on the `data` branch for the last 7 days, with the median of each scan per house and item (`collector/lib/hourly.mjs`), and `build-lua.mjs` puts them into the data pack, one part per day. The Touchstone window's chart has "Hourly" next to the daily choices. For EU, 7 days are about 56 MB of `Data.lua` (9 MB zipped) on top of the daily data; the addon frees the hourly prices of the other rulesets' houses after login.
