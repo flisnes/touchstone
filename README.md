@@ -2,7 +2,7 @@
 
 Auction house price history for World of Warcraft: Forever, as an in-game addon and a website.
 
-- **Addon:** prices in item tooltips, a Touchstone window with an item's market and price chart, price history in the auction house window, a log of your own trades and the value of your stock across your characters, and marks on auctions priced near the vendor price.
+- **Addon:** prices in item tooltips, a Touchstone window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/touchstone/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
 Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days, with hourly prices for the last 7 of them. The addon gets its prices from a data pack: one per region (EU, US, KR, TW), published daily.
@@ -41,10 +41,8 @@ Your settings, your trade log and the hourly prices you keep are in the game's s
 - **Age of the prices:** the Touchstone window tells how old its newest prices are. The text turns amber when a newer data pack is out and red when the data is more than two days old.
 - **At an auctioneer:** while the auction house is open, the Touchstone window says "Connected" in place of the age. It then asks the auction house for the auctions of each item you open in the window, and the chart ends with a green point "Now": the cheapest auction with a buyout price, over all variants of the item. The refresh button beside "Connected" reads the price again, and spins while it does. The same is read for every item you open in the auction house window itself. At an Alliance or Horde auctioneer the price counts for that faction's house of your ruleset, at any other auctioneer for the Blackwater house. The addon remembers these prices: away from the auctioneer the chart ends with the point "Seen" and the window tells how long ago that was, until the data pack has a newer scan.
 - **Auction house window:** the item you select or put in the sell slot shows its price history with a chart.
-- **Touchstone tab:** the auction house window gets a Touchstone tab with the trade log, the stock and the settings.
-- **Trade log:** auction house purchases and sales are recorded when you collect their mail from the mailbox, with totals per item, per category and overall. A sale counts with its proceeds after the auction house cut. A sale to a vendor is recorded with what the vendor paid, except for items of Poor quality. Deposits and purchases from vendors are not tracked.
-- **One account:** your characters of the same region and ruleset count as one, so the totals cover all of them. The button at the top right switches between "All characters" and the character you play. Goods and money you mail to another of your characters are listed in the log as sent, and are neither spent nor earned. A character is counted by its ruleset once it has logged in with the addon.
-- **Stock:** the view "Stock" lists the tradeable items your characters hold, with what you paid for each, what it costs now, the value and the change. The addon counts what is in the bags, and what is in the bank, the mailbox and your auctions each time a character opens them, so the stock is as recent as each character's last visit; the tooltip of a row tells who holds the item where, and when that was last seen. What you paid comes from the trade log, taking the units you hold to be the ones you bought last. Right-click a row to enter what you paid for an item bought before the log knew of it. Click a row to see the item's price history. The price is one per item: the variants of a weapon or a piece of armour ("of the Monkey") share it, so the value of such an item is rough.
+- **Touchstone tab:** the auction house window gets a Touchstone tab with the trade log and the settings.
+- **Trade log:** purchases and sales are recorded when you collect their mail from the mailbox, with totals per item, per category and overall, for one character or all of them. A sale counts with its proceeds after the auction house cut. Deposits and vendor sales are not tracked.
 - **Vendor price marks:** in the auction house browse results and item listings, a green row costs at most what a vendor pays for the item, and a yellow row up to 10% more. Such a purchase risks little, since the item can be sold to a vendor. The vendor price comes from the game client until you sell the item to a vendor, after which the addon uses the price the vendor paid.
 
 ### Commands
@@ -54,8 +52,6 @@ Your settings, your trade log and the hourly prices you keep are in the game's s
 | `/touchstone` | Open or close the Touchstone window |
 | `/touchstone <item name, link or id>` | Open the Touchstone window on an item, or on the search results when several items have the name |
 | `/touchstone trades` | Open the trade log |
-| `/touchstone stock` | Open the stock: what your characters hold and what it is worth |
-| `/touchstone stock info` | Tell which bags, bank, mailbox and auctions were read, and when |
 | `/touchstone settings` | Open the settings |
 | `/touchstone help` | Show the dates of the price data, the house in use and the commands |
 | `/touchstone house` | List the auction houses, the one in use and your ruleset |

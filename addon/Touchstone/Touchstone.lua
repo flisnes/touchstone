@@ -1406,7 +1406,7 @@ SlashCmdList.TOUCHSTONE = function(msg)
 	end
 	if not DATA then
 		say(dataProblem or "No price data loaded.")
-		say("/touchstone trades, /touchstone stock, /touchstone settings and /touchstone vendor work without it.")
+		say("/touchstone trades, /touchstone settings and /touchstone vendor work without it.")
 		return
 	end
 	if cmd:lower() == "house" then
@@ -1435,7 +1435,7 @@ SlashCmdList.TOUCHSTONE = function(msg)
 	say("%s House: %s.", dataText(), DATA.houses[houseKey].name)
 	say("/touchstone opens the Touchstone window. /touchstone <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
 	say("/touchstone house lists auction houses. /touchstone ah turns the price history in the auction house window on or off.")
-	say("/touchstone trades shows what you bought and sold, /touchstone stock what your characters hold and what it is worth, /touchstone settings the settings. All are also in the Touchstone tab of the auction house window.")
+	say("/touchstone trades shows what you bought and sold, /touchstone settings the settings. Both are also in the Touchstone tab of the auction house window.")
 	say("/touchstone vendor marks auctions near the vendor price. /touchstone live tells what was read from the auction house.")
 	say(SOURCE_TEXT)
 end
@@ -1462,9 +1462,6 @@ local function regionCode()
 	end
 	return nil
 end
-
--- For Account.lua, which groups the player's characters by region and ruleset.
-ns.region, ns.ruleset = regionCode, ruleset
 
 local function packFor(region) return "Touchstone_Data_" .. region end
 
