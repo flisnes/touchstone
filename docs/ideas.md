@@ -99,8 +99,6 @@ Still to build: a 24-slot profile of the day, and in the addon one tooltip line 
 
 ## 5. The account's ledger and stock
 
-Held back from the first release: the code is on the branch `held-back-features`, not in the release line.
-
 Implemented 2026-12-06 (`Account.lua`, `Stock.lua`, `Trades.lua`): the characters of one region and ruleset count as one, mail between them is logged as sent, sales to vendors are recorded, and the view "Stock" values what the characters hold against what was paid. Not checked in game yet; `/touchstone stock info` tells which containers were read. To check there: the container numbers of the bank, whether the bank and the mailbox are read on opening, whether `QueryOwnedAuctions` sent at the auctioneer gets an answer without disturbing the price reading of `Live.lua`, and vendor sales with an addon that sells and repairs in the same moment.
 
 Open:

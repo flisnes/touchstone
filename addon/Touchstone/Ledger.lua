@@ -1,7 +1,7 @@
--- The ledger view: the trade log (Trades.lua) with the settings as a fourth
--- view. It is shown as the Touchstone tab of the auction house window. Away from
--- an auctioneer, the Touchstone window (Window.lua) has the trade log and the
--- settings as tabs (/touchstone trades, /touchstone settings).
+-- The ledger view: the trade log and the stock (Trades.lua) with the settings
+-- as a further view. It is shown as the Touchstone tab of the auction house
+-- window. Away from an auctioneer, the Touchstone window (Window.lua) has the
+-- trade log and the settings as tabs (/touchstone trades, /touchstone settings).
 --
 -- The tab is added with LibAHTab when another addon has loaded that library
 -- (Auctionator and TradeSkillMaster bundle it), so that the tabs of all addons

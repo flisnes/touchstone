@@ -39,6 +39,9 @@ local function vendorPrice(itemId, link)
 	return price
 end
 
+-- For Trades.lua, which splits the money of a vendor visit between the items sold.
+ns.vendorPriceOf = function(itemId) return db and vendorPrice(itemId) or nil end
+
 -- The colour for a row of the browse results (minPrice), of a commodity's
 -- listings (unitPrice) or of an item's listings (buyoutAmount). Nil for a
 -- row that is not marked, which includes auctions without a buyout.
