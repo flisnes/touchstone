@@ -111,8 +111,6 @@ Open:
 
 ## 6. Buying and selling from the Touchstone window
 
-Held back from the first release: the code is on the branch `held-back-features`, not in the release line.
-
 Implemented 2026-12-10 (`Auctions.lua`, with the auctions given out by `Live.lua`): at an auctioneer every item in the Touchstone window has the views "Buy" and "Sell", and the list at the left can show the bags. Built from the game's own auction house code for this client (the `Camelot` and `Classic` parts of `Blizzard_AuctionHouseUI` in the public interface source) and its API documentation, and tested with a fake auction house only.
 
 What the game allows decides the design:

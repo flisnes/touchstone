@@ -17,6 +17,10 @@
 -- those lead on to their own page, and "Back" returns the way that was come.
 -- A recipe that makes no item (an enchantment) is shown in the item's place.
 --
+-- At an auctioneer the window shows the auctioneer's house, every item has
+-- the views "Buy" and "Sell" as well (Auctions.lua), and the list at the left
+-- can show what is in the bags, to pick what to sell.
+--
 -- Saved variables:
 --   db.window     = { point, relativePoint, x, y }, where the window was left
 --   db.watch      = { itemId, ... }, the watchlist in its order
@@ -53,10 +57,11 @@ local ARROW_DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12:0:3|t"
 local window                        -- made when first shown
 -- itemId, house: what the Item tab shows. pick, first: the marked search
 -- result and the first one in sight. view: "craft" or "used" for those views
--- of an item, which an item without them does not change; recipeIndex: which
--- of the item's recipes is shown; recipeId: a recipe shown in the item's
--- place; trail: where "Back" leads, as { itemId, view, recipeIndex, recipeId }
--- per step.
+-- of an item, which an item without them does not change, and "buy" or "sell"
+-- for those at an auctioneer; recipeIndex: which of the item's recipes is
+-- shown; recipeId: a recipe shown in the item's place; trail: where "Back"
+-- leads, as { itemId, view, recipeIndex, recipeId } per step. rail: "bags"
+-- while the list at the left shows the bags, which it does at an auctioneer.
 local state = { tab = "item", trail = {} }
 
 local function hex(color)
@@ -322,7 +327,9 @@ local drawItem, drawRail
 local function onRowEnter(row)
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	if GameTooltip.SetHyperlink then GameTooltip:SetHyperlink("item:" .. row.itemId) end
-	if row.kind ~= "result" then
+	if row.kind == "bag" then
+		GameTooltip:AddLine("Click to sell it", 0.6, 0.6, 0.6)
+	elseif row.kind ~= "result" then
 		GameTooltip:AddLine("Right-click to remove it from the list", 0.6, 0.6, 0.6)
 	end
 	GameTooltip:Show()
@@ -353,8 +360,9 @@ local function createRow(rail)
 	row:SetScript("OnClick", function(self, button)
 		if button ~= "RightButton" then
 			rail.search:ClearFocus()
+			if self.kind == "bag" then state.view = "sell" end
 			ns.window.showItem(self.itemId)
-		elseif self.kind ~= "result" then
+		elseif self.kind == "watch" or self.kind == "recent" then
 			local list = self.kind == "watch" and db.watch or db.recent
 			local at = indexOf(list, self.itemId)
 			if at then table.remove(list, at) end
@@ -381,19 +389,33 @@ local function clamp(value, low, high)
 end
 
 -- The list below the search box: what the box finds while it has text,
--- otherwise the watchlist and the recent items.
+-- otherwise the watchlist and the recent items, or at an auctioneer, if so
+-- chosen, what is in the bags.
 drawRail = function()
 	local rail = window.rail
 	local house = state.house or ns.house.key()
 	local used, y = 0, -(PAD + 26)
 	local room = rail:GetHeight() - PAD
+	local results, count = searchResults()
+	local trading = ns.live.connected() ~= nil
+	local bags = not results and trading and state.rail == "bags"
+	local counts
+	if bags then
+		results, counts = ns.auctions.bagItems()
+		count = #results
+	end
+	for _, button in ipairs(rail.modes) do
+		button:SetShown(trading and (bags or not results))
+		button.setSelected((button.mode == "bags") == bags)
+	end
+	if trading and (bags or not results) then y = y - 24 end
 	local function place(header)
 		header:ClearAllPoints()
 		header:SetPoint("TOPLEFT", PAD, y - 2)
 		header:Show()
 		y = y - 18
 	end
-	-- kind: "watch", "recent" or "result".
+	-- kind: "watch", "recent", "result" or "bag".
 	local function add(itemId, kind, marked)
 		used = used + 1
 		local row = rail.rows[used]
@@ -407,7 +429,8 @@ drawRail = function()
 		row.name:SetText(name or ("Item " .. itemId))
 		row.name:SetTextColor(color[1], color[2], color[3])
 		local low = latest(ns.prices.series(itemId, "low", house)) or latest(ns.prices.series(itemId, "median", house))
-		row.price:SetText(low and ns.shortMoney(low) or "No prices")
+		local price = low and ns.shortMoney(low) or "No prices"
+		row.price:SetText(kind == "bag" and counts[itemId] .. " x " .. price or price)
 		local stats = ns.prices.stats(itemId, house)
 		local direction = stats and SIGNAL_PRICE[stats["market.signal"] or ""]
 		row.trend:SetText(direction == 1 and ARROW_UP or direction == -1 and ARROW_DOWN or "")
@@ -433,7 +456,6 @@ drawRail = function()
 	rail.watchHeader:Hide()
 	rail.recentHeader:Hide()
 	rail.resultHeader:Hide()
-	local results, count = searchResults()
 	rail.results = results
 	if results then
 		-- The list scrolls to keep the marked item in sight.
@@ -444,12 +466,12 @@ drawRail = function()
 		first = clamp(first, state.pick - rows + 1, state.pick)
 		state.first = first
 		local last = math.min(first + rows - 1, #results)
-		rail.resultHeader:SetText(count == 0 and "No item has that in its name"
+		rail.resultHeader:SetText(count == 0 and (bags and "Nothing to sell in your bags" or "No item has that in its name")
 			or count > rows and format("%d-%d of %d items", first, last, count)
 			or count == 1 and "1 item" or count .. " items")
 		place(rail.resultHeader)
 		for i = first, last do
-			add(results[i], "result", i == state.pick)
+			add(results[i], bags and "bag" or "result", not bags and i == state.pick)
 		end
 	else
 		list(rail.watchHeader, db.watch, "watch")
@@ -539,6 +561,21 @@ local function createRail(page)
 			state.pick = clamp(state.pick or 1, state.first, state.first + rows - 1)
 			drawRail()
 		end)
+	end
+
+	-- At an auctioneer: the lists, or what is in the bags.
+	rail.modes = {}
+	local modeWidth = (RAIL_WIDTH - 2 * PAD - 2) / 2
+	for i, mode in ipairs({ { "lists", "Lists" }, { "bags", "Bags" } }) do
+		local button = flatButton(rail, mode[2], modeWidth, 18, function(self)
+			state.rail = self.mode
+			state.pick, state.first = 1, 1
+			drawRail()
+		end)
+		button.mode = mode[1]
+		button:SetPoint("TOPLEFT", PAD + (i - 1) * (modeWidth + 2), -(PAD + 26))
+		button:Hide()
+		rail.modes[i] = button
 	end
 
 	rail.resultHeader = text(rail, "GameFontNormalSmall")
@@ -742,7 +779,7 @@ local function createMain(page)
 	-- Below the sentence: the row of views if the item has any, then the view.
 	main.headTop = PAD + 48 + TILE_HEIGHT + 8 + 30
 	main.views = {}
-	for i, view in ipairs({ "prices", "craft", "used" }) do
+	for i, view in ipairs({ "prices", "craft", "used", "buy", "sell" }) do
 		local button = flatButton(body, "", 60, 20, function(self)
 			state.view = self.view
 			ns.window.refresh()
@@ -753,6 +790,8 @@ local function createMain(page)
 	main.back = flatButton(body, "", 60, 20, function() ns.window.back() end)
 	main.craft = ns.crafting.createCard(body, inner)
 	main.used = ns.crafting.createUsedIn(body, inner)
+	main.buy = ns.auctions.createBuy(body, inner)
+	main.sell = ns.auctions.createSell(body, inner)
 
 	main.chartHead = CreateFrame("Frame", nil, body)
 	main.chartHead:SetSize(inner, 18)
@@ -933,13 +972,17 @@ drawItem = function()
 	local verdict = low and verdictText(low, stats)
 	main.verdict:SetText(verdict or "")
 
-	-- The views the item has. One that it lacks gives way to the prices.
+	-- The views the item has. One that it lacks gives way to the prices. At
+	-- an auctioneer whose house is shown, every item can be bought and sold.
 	local made, crafts = ns.recipes.of(itemId)
 	local usedIn = ns.recipes.usedIn(itemId)
-	local has = { prices = true, craft = #made > 0, used = #usedIn > 0 }
+	local trading = live.connected() == house
+	local has = { prices = true, craft = #made > 0, used = #usedIn > 0, buy = trading, sell = trading }
 	local view = state.view and has[state.view] and state.view or "prices"
-	local hasViews = has.craft or has.used
-	local labels = { prices = "Prices", used = "Used in " .. #usedIn,
+	local hasViews = has.craft or has.used or trading
+	local inBags = trading and ns.auctions.held(itemId) or 0
+	local labels = { prices = "Prices", used = "Used in " .. #usedIn, buy = "Buy",
+		sell = inBags > 0 and "Sell (" .. inBags .. ")" or "Sell",
 		craft = (crafts > 0 and "Crafting" or "Teaches") .. (#made > 1 and " (" .. #made .. ")" or "") }
 	local x = PAD
 	for _, button in ipairs(main.views) do
@@ -966,7 +1009,15 @@ drawItem = function()
 	main.chart:SetShown(view == "prices")
 	main.craft:SetShown(view == "craft")
 	main.used:SetShown(view == "used")
-	if view == "craft" then
+	main.buy:SetShown(view == "buy")
+	main.sell:SetShown(view == "sell")
+	if view == "buy" or view == "sell" then
+		local card = main[view]
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", PAD, -top)
+		card.set(itemId, house, room)
+		return
+	elseif view == "craft" then
 		local index = clamp(state.recipeIndex or 1, 1, #made)
 		main.craft:ClearAllPoints()
 		main.craft:SetPoint("TOPLEFT", PAD, -top)
@@ -1111,9 +1162,16 @@ local function createWindow()
 	return f
 end
 
+-- At an auctioneer the window shows the auctioneer's house, until another is chosen.
+local function followAuctioneer()
+	local connected = ns.live.connected()
+	if connected then state.house = connected ~= ns.house.key() and connected or nil end
+end
+
 local function show(tab)
 	if not db then return end
 	window = window or createWindow()
+	if not window:IsShown() then followAuctioneer() end
 	selectTab(tab or state.tab)
 	window:Show()
 	if window.Raise then window:Raise() end
@@ -1183,7 +1241,10 @@ ns.window = {
 	-- Called by Live.lua: a price of the item was read from the auction
 	-- house, or with nil the auction house was opened or closed.
 	liveChanged = function(itemId)
-		if itemId == nil then state.liveAsked = nil end
+		if itemId == nil then
+			state.liveAsked = nil
+			followAuctioneer()
+		end
 		if itemId == nil or itemId == state.itemId then ns.window.refresh() end
 	end,
 	-- Opens the window on the item that text names, or with text in the

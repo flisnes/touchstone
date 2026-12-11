@@ -12,7 +12,7 @@
 -- armour with SendSellSearchQuery, which finds every variant, and for the
 -- rest with SendSearchQuery. If no results are announced, they are looked for
 -- anyway, and then the other of the two searches is tried. /touchstone live
--- prints what was sent and what came back.
+-- prints what was sent and what came back, for purchases and postings too.
 --
 -- The readings are kept, so that the Touchstone window can show them as the newest
 -- price away from the auctioneer too:
@@ -23,6 +23,11 @@
 -- The house of a reading is the auctioneer's: the house of the auctioneer's
 -- faction, or the Blackwater house at an auctioneer without a faction, of the
 -- ruleset of the house in use.
+--
+-- The auctions themselves are given out as well (auctions), for buying and
+-- selling from the Touchstone window (Auctions.lua): the price steps of a
+-- commodity, or the single auctions of an item, cheapest first. They are
+-- those of the last search for every variant during this visit.
 local _, ns = ...
 
 local db
@@ -35,11 +40,18 @@ local RETRY_AFTER = 3        -- seconds without an answer before the other searc
 local TRACE_LINES = 40
 local TICK = 0.25
 local MAX_RESULTS = 200      -- auctions looked at for the cheapest buyout
+local MAX_STEPS = 400        -- price steps of a commodity given out
 
 local connectedHouse         -- the key of the auctioneer's house while the auction house is open
 local read = {}              -- [itemId] = true: read during this visit
 local empty = {}             -- [itemId] = true: the last search of this visit found no auction
 local own = {}               -- [itemId] = true: the last search for the item was sent here
+local kinds = {}             -- [itemId] = "commodity" or "item": what the last search found
+local keys = {}              -- [itemId] = the item key of the item's auctions, for every variant
+local serial = {}            -- [itemId] = the number of readings of this visit
+local asked = {}             -- [itemId] = the number of auctions at which more were asked for
+local listed = {}            -- [itemId] = { serial, kind, rows }: what auctions gave out last
+local listeners = {}         -- functions told of a reading, before the window is
 local sending                -- the item whose search is being sent
 local pending                -- { itemId, key, since, sent, other, retried }: the search asked for
 local ticker = CreateFrame("Frame")
@@ -55,7 +67,14 @@ local function api()
 end
 
 local function changed(itemId)
+	for _, listener in ipairs(listeners) do
+		listener(itemId)
+	end
 	if ns.window and ns.window.liveChanged then ns.window.liveChanged(itemId) end
+end
+
+local function forget()
+	read, empty, own, kinds, keys, serial, asked, listed, pending = {}, {}, {}, {}, {}, {}, {}, {}, nil
 end
 
 -- The key of the house whose auctions the auctioneer shows.
@@ -78,6 +97,7 @@ local function record(itemId, price, complete)
 	if not connectedHouse or not db then return end
 	local house = db.seen[connectedHouse]
 	local old = house and house[itemId]
+	if complete then serial[itemId] = (serial[itemId] or 0) + 1 end
 	if not price then
 		if not complete then return end
 		if house then house[itemId] = nil end
@@ -110,6 +130,7 @@ local function readCommodity(itemId, event)
 		if price and price > 0 and (not lowest or price < lowest) then lowest = price end
 	end
 	note("%s: item %d, %d results, cheapest %s", event, itemId, count, tostring(lowest))
+	if count > 0 then kinds[itemId] = "commodity" end
 	record(itemId, lowest, true)
 end
 
@@ -129,7 +150,64 @@ local function readItem(itemKey, event)
 		or ((tonumber(itemKey.itemLevel) or 0) == 0 and (tonumber(itemKey.itemSuffix) or 0) == 0)
 	note("%s: item %d (level %s, suffix %s), %d results, cheapest buyout %s%s", event, itemId, tostring(itemKey.itemLevel),
 		tostring(itemKey.itemSuffix), count, tostring(lowest), complete and "" or ", one variant")
+	if complete and count > 0 then
+		kinds[itemId], keys[itemId] = "item", itemKey
+		-- The auction house hands out the auctions in parts. The rest of a
+		-- search sent here is asked for, so that the cheapest is among them
+		-- whatever their order.
+		if own[itemId] and count < MAX_RESULTS and (asked[itemId] or 0) < count
+			and ah.HasFullItemSearchResults and ah.RequestMoreItemSearchResults then
+			local known, full = pcall(ah.HasFullItemSearchResults, itemKey)
+			if known and full == false then
+				asked[itemId] = count
+				pcall(ah.RequestMoreItemSearchResults, itemKey)
+			end
+		end
+	end
 	record(itemId, lowest, complete)
+end
+
+-- The auctions of an item as last read during this visit: "commodity" and its
+-- price steps { price, quantity (without the player's own units), own (the
+-- player's units) }, or "item" and its auctions with a buyout { id, price,
+-- quantity, link, own (the player's or the account's), timeLeft }, cheapest
+-- first. Nil before the item was read; no kind for an item without auctions.
+local function auctions(itemId)
+	local ah = api()
+	if not connectedHouse or not ah or not (read[itemId] or empty[itemId]) then return nil end
+	local kind = not empty[itemId] and kinds[itemId] or nil
+	local last = listed[itemId]
+	if last and last.serial == serial[itemId] then return last.kind, last.rows end
+	local rows = {}
+	if kind == "commodity" then
+		local ok, count = pcall(ah.GetNumCommoditySearchResults, itemId)
+		for i = 1, math.min(ok and tonumber(count) or 0, MAX_STEPS) do
+			local found, info = pcall(ah.GetCommoditySearchResultInfo, itemId, i)
+			local price = found and type(info) == "table" and tonumber(info.unitPrice)
+			if price and price > 0 then
+				local mine = tonumber(info.numOwnerItems) or 0
+				rows[#rows + 1] = { price = price, quantity = math.max((tonumber(info.quantity) or 0) - mine, 0), own = mine }
+			end
+		end
+	elseif kind == "item" then
+		local key = keys[itemId]
+		local ok, count = pcall(ah.GetNumItemSearchResults, key)
+		for i = 1, math.min(ok and tonumber(count) or 0, MAX_RESULTS) do
+			local found, info = pcall(ah.GetItemSearchResultInfo, key, i)
+			local price = found and type(info) == "table" and tonumber(info.buyoutAmount)
+			if price and price > 0 and info.auctionID then
+				rows[#rows + 1] = { id = info.auctionID, price = price, quantity = tonumber(info.quantity) or 1,
+					link = info.itemLink, own = (info.containsOwnerItem or info.containsAccountItem) and true or false,
+					timeLeft = info.timeLeft }
+			end
+		end
+	end
+	table.sort(rows, function(a, b)
+		if a.price ~= b.price then return a.price < b.price end
+		return (a.id or 0) < (b.id or 0)
+	end)
+	listed[itemId] = { serial = serial[itemId], kind = kind, rows = rows }
+	return kind, rows
 end
 
 -- Whether the item is a weapon or a piece of armour, which come in variants.
@@ -140,9 +218,12 @@ local function isGear(itemId)
 	return ok and (classId == 2 or classId == 4)
 end
 
-local function sorts()
+-- The order asked for: by price, or for the search that the auction house
+-- window uses for the auctions of a weapon or a piece of armour by buyout, as
+-- that window asks.
+local function sorts(name)
 	local order = Enum and Enum.AuctionHouseSortOrder
-	local by = order and order.Price
+	local by = order and (name == "SendSellSearchQuery" and order.Buyout or order.Price)
 	return by ~= nil and { { sortOrder = by, reverseSort = false } } or {}
 end
 
@@ -161,8 +242,9 @@ local function send(name)
 	local itemId = pending.itemId
 	if not search then return false end
 	own[itemId] = true
+	asked[itemId] = nil
 	sending = itemId
-	local ok, problem = pcall(search, pending.key, sorts(), false)
+	local ok, problem = pcall(search, pending.key, sorts(name), false)
 	sending = nil
 	note("%s for item %d: %s", name, itemId, ok and "sent" or ("failed, " .. tostring(problem)))
 	return ok
@@ -302,6 +384,16 @@ ns.live = {
 	end,
 	-- Whether the item's search results answer a search sent here.
 	isOwn = function(itemId) return own[itemId] == true end,
+	auctions = auctions,
+	-- Adds a line to what /touchstone live prints.
+	note = note,
+	-- A number that changes with every reading of the item during this visit.
+	serial = function(itemId) return serial[itemId] or 0 end,
+	-- Whether the auction house takes a search, a purchase or a posting now.
+	ready = function() return api() ~= nil and ready() end,
+	-- Has fn(itemId) called at what liveChanged of the window is called at,
+	-- and before it.
+	listen = function(fn) listeners[#listeners + 1] = fn end,
 }
 
 ns.onLogin[#ns.onLogin + 1] = function(saved)
@@ -317,7 +409,7 @@ ns.onLogin[#ns.onLogin + 1] = function(saved)
 				prune()
 			end
 		elseif event == "AUCTION_HOUSE_SHOW" then
-			read, empty, own, pending = {}, {}, {}, nil
+			forget()
 			connectedHouse = auctioneerHouse()
 			local hasUnit = UnitExists and UnitExists("npc")
 			note("auction house opened: %s, house %s",
@@ -325,7 +417,7 @@ ns.onLogin[#ns.onLogin + 1] = function(saved)
 				tostring(connectedHouse))
 			changed(nil)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
-			read, empty, own, pending = {}, {}, {}, nil
+			forget()
 			connectedHouse = nil
 			note("auction house closed")
 			changed(nil)
