@@ -7,8 +7,11 @@
 AuctionLedger.lua
 Chart.lua
 Live.lua
+Account.lua
 Trades.lua
+Stock.lua
 VendorPrice.lua
 Ledger.lua
 Window.lua
 Crafting.lua
+Auctions.lua

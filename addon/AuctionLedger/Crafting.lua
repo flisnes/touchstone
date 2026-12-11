@@ -103,15 +103,7 @@ local NONE = {}
 -- What a unit of an item costs in a house: the price it sold for in the last
 -- days, else its latest daily median. Nil if the house does not list it.
 local function priceOf(itemId, house)
-	local stats = ns.prices.stats(itemId, house)
-	local sale = stats and stats["market.salePrice"]
-	if sale then return sale end
-	local entry = ns.prices.series(itemId, "median", house)
-	if not entry then return nil end
-	for i = entry.n, 1, -1 do
-		if entry.values[i] then return entry.values[i] end
-	end
-	return nil
+	return ns.prices.value(itemId, house)
 end
 
 -- The cost of a recipe's materials, and how many of them have no price.

@@ -215,8 +215,25 @@ local function getStats(itemId, house)
 	return stats
 end
 
+-- What an item goes for in a house (default: the active one): the price it
+-- sold for over the last week ("market.salePrice"), else the median price of
+-- the latest day with listings. Nil if the data has neither.
+local function getValue(itemId, house)
+	local stats = getStats(itemId, house)
+	local sale = stats and stats["market.salePrice"]
+	if sale then return sale end
+	local entry = getSeries(itemId, false, "median", house)
+	if not entry then return nil end
+	for i = entry.n, 1, -1 do
+		if entry.values[i] then return entry.values[i] end
+	end
+	return nil
+end
+
 -- For the other files. house is a key of DATA.houses, default the active one.
 ns.prices = {
+	-- One price for an item, see getValue.
+	value = getValue,
 	-- { values, n, labels }: one value per day, see getSeries.
 	series = function(itemId, field, house) return getSeries(itemId, false, field, house) end,
 	stats = getStats,
@@ -1389,7 +1406,7 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	end
 	if not DATA then
 		say(dataProblem or "No price data loaded.")
-		say("/ledger trades, /ledger settings and /ledger vendor work without it.")
+		say("/ledger trades, /ledger stock, /ledger settings and /ledger vendor work without it.")
 		return
 	end
 	if cmd:lower() == "house" then
@@ -1418,7 +1435,7 @@ SlashCmdList.AUCTIONLEDGER = function(msg)
 	say("%s House: %s.", dataText(), DATA.houses[houseKey].name)
 	say("/ledger opens the Ledger window. /ledger <item name, link or id> opens it on an item, as does the key set in the settings with the mouse on an item.")
 	say("/ledger house lists auction houses. /ledger ah turns the price history in the auction house window on or off.")
-	say("/ledger trades shows what you bought and sold, /ledger settings the settings. Both are also in the Ledger tab of the auction house window.")
+	say("/ledger trades shows what you bought and sold, /ledger stock what your characters hold and what it is worth, /ledger settings the settings. All are also in the Ledger tab of the auction house window.")
 	say("/ledger vendor marks auctions near the vendor price. /ledger live tells what was read from the auction house.")
 	say(SOURCE_TEXT)
 end
@@ -1445,6 +1462,9 @@ local function regionCode()
 	end
 	return nil
 end
+
+-- For Account.lua, which groups the player's characters by region and ruleset.
+ns.region, ns.ruleset = regionCode, ruleset
 
 local function packFor(region) return "AuctionLedger_Data_" .. region end
 

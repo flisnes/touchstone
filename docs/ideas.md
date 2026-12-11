@@ -97,7 +97,46 @@ The addon has the daily lowest listing, units sold and sale price series and the
 
 Still to build: a 24-slot profile of the day, and in the addon one tooltip line ("Sells ~60,000/day, 10 hours of stock"). The stock turns over in hours here, so "hours of stock" reads better than days.
 
-## 5. Automatic distribution through CurseForge or Wago
+## 5. The account's ledger and stock
+
+Implemented 2026-12-06 (`Account.lua`, `Stock.lua`, `Trades.lua`): the characters of one region and ruleset count as one, mail between them is logged as sent, sales to vendors are recorded, and the view "Stock" values what the characters hold against what was paid. Not checked in game yet; `/ledger stock info` tells which containers were read. To check there: the container numbers of the bank, whether the bank and the mailbox are read on opening, whether `QueryOwnedAuctions` sent at the auctioneer gets an answer without disturbing the price reading of `Live.lua`, and vendor sales with an addon that sells and repairs in the same moment.
+
+Open:
+
+- A price per variant. The scans keep the bonus lists, but the aggregates and the data pack have one price per item id, so twink gear with a good suffix is valued like the rest of its item. Needs a key per variant in the collector and a way to read the variant of an item in the bags.
+- The value over time. The price data may not be shown past 30 days, so a chart of the stock's value can only go back that far unless it is built from prices the client read at the auctioneer.
+- What crafting consumes and makes: a crafted item has no cost in the stock, and the materials bought for it stay in the purchase history. The recipes in the data pack would give the cost.
+- Purchases from vendors (thread, vials) and trades in the trade window.
+- Auctions that expired are counted among the auctions until the character visits an auctioneer again.
+
+## 6. Buying and selling from the Ledger window
+
+Implemented 2026-12-10 (`Auctions.lua`, with the auctions given out by `Live.lua`): at an auctioneer every item in the Ledger window has the views "Buy" and "Sell", and the list at the left can show the bags. Built from the game's own auction house code for this client (the `Camelot` and `Classic` parts of `Blizzard_AuctionHouseUI` in the public interface source) and its API documentation, and tested with a fake auction house only.
+
+What the game allows decides the design:
+
+- `PlaceBid`, `StartCommoditiesPurchase`, `PostItem`, `PostCommodity` and the two `ConfirmPost` functions are restricted: they work only from a click or a key press. So every purchase and every posting follows a click, and the addon cannot buy the next auction by itself after one was lost. `ConfirmCommoditiesPurchase` is not marked as restricted, so a quote that is no higher than the button said is confirmed at once.
+- A commodity purchase is two steps: `StartCommoditiesPurchase` makes the auction house quote the price of the quantity (`COMMODITY_PRICE_UPDATED`), `ConfirmCommoditiesPurchase` buys at it (`COMMODITY_PURCHASE_SUCCEEDED` or `_FAILED`). An item is bought with `PlaceBid(auctionID, buyout)` (`AUCTION_HOUSE_PURCHASE_COMPLETED`, or `AUCTION_HOUSE_SHOW_ERROR`).
+- After an item purchase fails, the auctions are read again. If the auction is gone, it was sold and the next is lined up; if it is still there, the purchase was refused and the game's error text is shown.
+- The game's auction house window calls `C_AuctionHouse.CloseAuctionHouse()` when it is hidden, so the views work only while that window is open.
+
+To check in game, with `/ledger live` for what was sent and what came back:
+
+- That a commodity quote arrives and is confirmed without a second click, and that the purchase arrives in the mailbox.
+- That `AUCTION_HOUSE_PURCHASE_COMPLETED` and `AUCTION_HOUSE_AUCTION_CREATED` arrive; without them the views say after 6 seconds that the auction house did not answer.
+- That `GetItemCommodityStatus` with an item location tells commodities from items, and that the names of the three durations (`AUCTION_DURATION_ONE` to `_THREE`) fit their buttons.
+- Whether the auction house takes copper prices here (`SupportsCopperValues`); the undercut is one copper, or one silver without them.
+- That a posting which needs confirmation (`AUCTION_HOUSE_POST_WARNING`) is confirmed by the view's button, and that the game's own question about it is closed.
+- Item searches are sent with the sort order "Buyout" for weapons and armour, as the game's sell view does, and the rest of a long list of auctions is asked for (`RequestMoreItemSearchResults`).
+
+Open:
+
+- Bids: auctions without a buyout are not listed, and nothing is posted with a bid.
+- Posting several identical items in one go (the game's multisell), and cancelling auctions that were undercut.
+- Buying the materials of a recipe from its crafting view.
+- A price per variant (section 5) would give the "Usual" and "Sells for" prices of a variant; now they are those of the item.
+
+## 7. Automatic distribution through CurseForge or Wago
 
 Goal: players get the daily data through the CurseForge app or WowUp, with no script or git.
 
