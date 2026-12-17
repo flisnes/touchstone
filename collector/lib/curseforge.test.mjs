@@ -124,7 +124,7 @@ test('release type, relations and metadata', () => {
   assert.equal(releaseTypeOf('v0.2.0-alpha'), 'alpha');
 
   assert.deepEqual(relationsOf('touchstone:1876785, other', 'requiredDependency'), [
-    { slug: 'touchstone', projectID: '1876785', type: 'requiredDependency' },
+    { slug: 'touchstone', projectID: 1876785, type: 'requiredDependency' },
     { slug: 'other', type: 'requiredDependency' },
   ]);
   assert.deepEqual(relationsOf(undefined, 'optionalDependency'), []);
@@ -174,7 +174,7 @@ test('the data packs are uploaded once a day each', async () => {
     changelogType: 'text',
     gameVersions: expected.ids,
     releaseType: 'release',
-    relations: { projects: [{ slug: 'touchstone', projectID: '1876785', type: 'requiredDependency' }] },
+    relations: { projects: [{ slug: 'touchstone', projectID: 1876785, type: 'requiredDependency' }] },
   });
   assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), { date: '2026-12-16', files: { EU: 9001, US: 9002 } });
 
@@ -227,8 +227,8 @@ test('the addon is uploaded with the tag as its version', async () => {
   assert.equal(uploads[0].metadata.changelogType, 'markdown');
   assert.equal(uploads[0].metadata.releaseType, 'beta');
   assert.deepEqual(uploads[0].metadata.relations.projects, [
-    { slug: 'touchstone-data-eu', projectID: '1880374', type: 'optionalDependency' },
-    { slug: 'touchstone-data-us', projectID: '1880387', type: 'optionalDependency' },
+    { slug: 'touchstone-data-eu', projectID: 1880374, type: 'optionalDependency' },
+    { slug: 'touchstone-data-us', projectID: 1880387, type: 'optionalDependency' },
   ]);
 });
 

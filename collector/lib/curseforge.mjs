@@ -65,13 +65,14 @@ export function releaseTypeOf(version) {
 
 // "touchstone:1876785,other" with a type -> the relations of a file. The
 // number after the colon is the related project's id, which is optional.
+// CurseForge takes it as a number, although its documentation says string.
 export function relationsOf(spec, type) {
   if (!RELATION_TYPES.includes(type)) throw new Error(`Unknown relation type: ${type}`);
   return String(spec ?? '').split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
     const [slug, projectID] = entry.split(':');
     if (!/^[a-z0-9-]+$/.test(slug)) throw new Error(`Not a project slug: "${slug}"`);
     if (projectID != null && !/^\d+$/.test(projectID)) throw new Error(`Not a project id: "${projectID}"`);
-    return projectID == null ? { slug, type } : { slug, projectID, type };
+    return projectID == null ? { slug, type } : { slug, projectID: Number(projectID), type };
   });
 }
 
