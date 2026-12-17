@@ -1,0 +1,69 @@
+name: Release addon
+
+# A new version of the addon: pushing a v* tag uploads it to CurseForge, with
+# the tag's message as the changelog (Markdown):
+#
+#   git tag -a v0.2.0 -m "- First change" -m "- Second change"
+#   git push origin v0.2.0
+#
+# A tag with a suffix (v0.2.0-beta1) is uploaded as a beta. The data packs
+# and the GitHub release are published by publish.yml, whose next run takes
+# the addon's version from the new tag.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # CurseForge: the addon's project, and the projects of the data packs as
+  # slug:id, which the addon's file names as optional dependencies.
+  CF_ADDON_PROJECT: ${{ vars.CF_ADDON_PROJECT || '1876785' }}
+  CF_PACKS: ${{ vars.CF_PACKS || 'touchstone-data-eu:1880374,touchstone-data-us:1880387' }}
+
+jobs:
+  curseforge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # With main, to check that the tag is on it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The website and the data packs are built from main, so a version of
+      # the addon comes from there too, not from a feature branch.
+      - name: Check that the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} is not on main"
+            exit 1
+          fi
+
+      - run: npm test
+
+      - name: Package addon
+        run: bash .github/scripts/package-addon.sh "$GITHUB_REF_NAME"
+
+      # The checkout leaves the tag pointing at the commit, without its
+      # message, so the tag is fetched again as it is.
+      - name: Upload to CurseForge
+        env:
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+        run: |
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          mkdir -p out
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > out/changelog.md
+          cat out/changelog.md
+          node collector/curseforge-upload.mjs addon --project "$CF_ADDON_PROJECT" \
+            --file "dist/Touchstone-${GITHUB_REF_NAME}.zip" --version "$GITHUB_REF_NAME" \
+            --changelog-file out/changelog.md --optional "$CF_PACKS"

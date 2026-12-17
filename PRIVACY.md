@@ -10,13 +10,13 @@ Public auction house listings for World of Warcraft: Forever: auction id, item i
 
 - Per item and auction house: the lowest price, the typical lowest price, the median price, the listed quantity, the estimated units sold and their median price for each day, and statistics derived from these over the 29-day window. Sales are estimated from listings that disappear between scans; no data about buyers or sellers is involved.
 - Full scans (every listing, with the fields above) are kept in a private repository for 29 days, to compute the daily aggregates and for development. They are not published.
-- Daily aggregates are kept for 30 days on the `data` branch, in the data packs of the current release and on the website, then deleted.
+- Daily aggregates are kept for 30 days on the `data` branch, in the data packs of the current release and on the website, then deleted. The data packs are also published on CurseForge.
 - Per item and auction house, the median price of each scan ("hourly prices") is kept for 7 days on the `data` branch, then deleted. It is not part of the data packs yet.
 - Item names, quality, type, icon ids, tooltip text and profession recipes from the Game Data API are fetched for each daily build and published with the website. The names and qualities of the listed items, and the recipes with the names of the items they refer to, are also in the data packs of that day, for the addon's search and its crafting costs. They are not stored elsewhere.
 
 ## Who receives it
 
-The data is published in this repository, on the website and in the Touchstone addon, free of charge, for players' personal use. It is not sold, licensed or transferred to anyone, and it is not used for advertising.
+The data is published in this repository, on the website and in the data packs of the Touchstone addon, here and on CurseForge, free of charge, for players' personal use. It is not sold, licensed or transferred to anyone, and it is not used for advertising.
 
 ## The website
 

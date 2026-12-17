@@ -11,7 +11,9 @@ Data source: Blizzard Entertainment. Touchstone is not affiliated with or endors
 
 ## Installing
 
-The addon comes in two parts, both in the [latest release](https://github.com/flisnes/touchstone/releases/latest):
+With the CurseForge app, install [Touchstone](https://www.curseforge.com/wow/addons/touchstone) and the data pack of your region, [Touchstone Data (EU)](https://www.curseforge.com/wow/addons/touchstone-data-eu) or [Touchstone Data (US)](https://www.curseforge.com/wow/addons/touchstone-data-us).
+
+To install by hand, the addon comes in two parts, both in the [latest release](https://github.com/flisnes/touchstone/releases/latest):
 
 - `Touchstone-<version>.zip`: the addon itself, in the folder `Touchstone`. It changes only when the addon does.
 - `Touchstone_Data_<region>-<date>.zip`: the prices of one region (`EU` or `US`). A new one comes out every day.
@@ -78,18 +80,18 @@ The website lists the items of one auction house with the typical lowest listing
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days and not part of the data packs yet), builds the data packs (EU and US), publishes the release and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions once an hour from the Battle.net Game Data API. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days and not part of the data packs yet), builds the data packs (EU and US), publishes the release, uploads each data pack to its CurseForge project and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
 
-A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `Touchstone`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag.
+A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `Touchstone`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag. Pushing such a tag also uploads the addon to CurseForge, with the tag's message as the changelog (`release.yml`).
 
 | Folder | Content |
 |---|---|
 | `addon/` | the addon (the data packs are generated, not in git) |
 | `collector/` | API client, aggregation, addon data and website build (Node.js) |
 | `site/` | the website |
-| `.github/workflows/` | collection, daily publishing and tests |
+| `.github/workflows/` | collection, daily publishing, addon release and tests |
 
-The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, publishes only the latest release, and replaces the website every day. The data packs hold Blizzard data, so they are published only where old ones can be deleted automatically, which is GitHub releases for now. The addon itself holds none.
+The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, keeps only the latest GitHub release, and replaces the website every day. The data packs hold Blizzard data, each the same 29 days. They are also published on CurseForge. The addon itself holds none.
 
 ## License
 
