@@ -143,11 +143,14 @@ jobs:
 
       # The addon itself, from this commit, so that one release has all a
       # player needs. Its version is the newest v* tag (git describe), not the
-      # date: it changes only with the code.
+      # date, and it is taken at the last commit that changed the addon, so a
+      # commit that changes only the workflows or the collector leaves it as
+      # it is.
       - name: Package addon
         if: steps.lua.outputs.built == 'true'
         run: |
-          addon_version=$(git describe --tags --match 'v*' 2>/dev/null || echo "0.0.0-$(git rev-parse --short HEAD)")
+          addon_commit=$(git rev-list -1 HEAD -- addon/Touchstone LICENSE)
+          addon_version=$(git describe --tags --match 'v*' "$addon_commit" 2>/dev/null || echo "0.0.0-$(git rev-parse --short "$addon_commit")")
           bash .github/scripts/package-addon.sh "$addon_version"
           echo "ADDON_VERSION=${addon_version}" >> "$GITHUB_ENV"
 
