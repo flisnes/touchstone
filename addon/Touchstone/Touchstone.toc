@@ -3,12 +3,15 @@
 ## Notes: Auction house price history, a log of your auction trades, and marks on auctions near the vendor price. The prices come in a data pack per region (Touchstone_Data_EU, _US). Data source: Blizzard Entertainment. Not affiliated with or endorsed by Blizzard.
 ## Version: @version@
 ## X-License: MIT
+## IconTexture: Interface\AddOns\Touchstone\Art\Icon
+## AddonCompartmentFunc: Touchstone_OnAddonCompartmentClick
 ## SavedVariables: TouchstoneDB
 
 Touchstone.lua
 Chart.lua
 Live.lua
 Trades.lua
+Minimap.lua
 VendorPrice.lua
 Ledger.lua
 Window.lua

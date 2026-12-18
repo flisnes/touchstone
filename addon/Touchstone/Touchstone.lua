@@ -1439,6 +1439,7 @@ SlashCmdList.TOUCHSTONE = function(msg)
 	say("/touchstone house lists auction houses. /touchstone ah turns the price history in the auction house window on or off.")
 	say("/touchstone trades shows what you bought and sold, /touchstone settings the settings. Both are also in the Touchstone tab of the auction house window.")
 	say("/touchstone vendor marks auctions near the vendor price. /touchstone live tells what was read from the auction house.")
+	say("/touchstone minimap shows or hides the button at the minimap.")
 	say(SOURCE_TEXT)
 end
 

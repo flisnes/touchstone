@@ -25,8 +25,9 @@
 local _, ns = ...
 
 local db
-local WIDTH, HEIGHT = 760, 520
-local EDGE, TOP = 10, 30            -- from the window's edges to its content
+local WIDTH, HEIGHT = 760, 556
+local EDGE, TOP = 10, 66            -- from the window's edges to its content, which begins below the icon
+local PORTRAIT = "Interface\\AddOns\\Touchstone\\Art\\Portrait"
 local RAIL_WIDTH = 180
 local PAD = 8
 local ROW_HEIGHT = 34
@@ -1041,8 +1042,13 @@ local function selectTab(tab)
 end
 
 local function createWindow()
-	local f = CreateFrame("Frame", "TouchstoneWindow", UIParent, "BasicFrameTemplateWithInset")
+	-- The game's window with a round picture in its top left corner, as the
+	-- auction house window is, here with the addon's icon.
+	local f = CreateFrame("Frame", "TouchstoneWindow", UIParent, "ButtonFrameTemplate")
 	f:SetSize(WIDTH, HEIGHT)
+	f:SetTitle("Touchstone")
+	f:SetPortraitToAsset(PORTRAIT)
+	ButtonFrameTemplate_HideButtonBar(f)
 	local at = db.window
 	if type(at) == "table" and at[1] then
 		f:SetPoint(at[1], UIParent, at[2] or at[1], tonumber(at[3]) or 0, tonumber(at[4]) or 0)
@@ -1064,9 +1070,6 @@ local function createWindow()
 		if point then db.window = { point, relativePoint, x, y } end
 	end)
 	table.insert(UISpecialFrames, "TouchstoneWindow")
-	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	f.title:SetPoint("TOP", 0, -5)
-	f.title:SetText("Touchstone")
 
 	local page = CreateFrame("Frame", nil, f)
 	page:SetAllPoints()
