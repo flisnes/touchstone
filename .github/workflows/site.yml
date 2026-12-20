@@ -1,0 +1,131 @@
+name: Build and deploy website
+
+# Runs after every collection run and after the daily run, so the website has
+# each scan's readings within the hour. The collection runs twice an hour and
+# stores a scan about every second time; a run after one that stored nothing
+# deploys nothing.
+#
+# The daily values and the readings of completed days come from the "data"
+# branch, which the daily run writes. The readings of today (and of yesterday
+# until the daily run has finished) are added here from the new scans
+# (.github/scripts/update-live-hourly.sh), and kept with the item catalog of
+# the daily run in the release "site" of the private data repository.
+on:
+  workflow_run:
+    workflows: ['Collect auction scan', 'Publish daily data and addon release']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+env:
+  REGIONS: ${{ vars.REGIONS || '["eu","us","kr","tw"]' }}
+  ADDON_REGION: ${{ vars.ADDON_REGION || 'eu' }}
+  # Private repository holding the scans (see collect.yml).
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/auction-ledger-data', github.repository_owner) }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      site: ${{ steps.site.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check out data branch
+        run: |
+          if git fetch --depth=1 origin data; then
+            git worktree add --detach data FETCH_HEAD
+          else
+            mkdir data
+          fi
+
+      # A region that fails keeps the readings it had; the site is still built.
+      - name: Add the readings of new scans
+        id: live
+        env:
+          GH_REPO: ${{ env.DATA_REPO }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+        run: |
+          added=0
+          for region in $(jq -r '.[]' <<< "$REGIONS"); do
+            if ! bash .github/scripts/update-live-hourly.sh "$region" live; then
+              echo "::warning title=Readings not updated (${region})::The website is built with the readings this region had."
+            fi
+            added=$((added + $(cat "live/${region}/added" 2>/dev/null || echo 0)))
+          done
+          build=true
+          if [ "$added" -eq 0 ] && [ "$TRIGGER" = "Collect auction scan" ]; then
+            build=false
+            echo "No new scan: the website stays as it is"
+          fi
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+
+      # Item names, icons, tooltips and recipes, as the daily run fetched them
+      # (publish.yml). They are fetched here only when there is no stored
+      # catalog or it is older than three days: about 12,500 requests and 6
+      # minutes. Without a catalog the site shows item ids.
+      - name: Get the item catalog
+        if: steps.live.outputs.build == 'true'
+        continue-on-error: true
+        env:
+          GH_REPO: ${{ env.DATA_REPO }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+        run: |
+          mkdir -p out
+          updated=$(gh release view site --json assets --jq '.assets[] | select(.name == "catalog.json.gz") | .updatedAt' || true)
+          if [ -n "$updated" ] && [[ "$updated" > "$(date -u -d '3 days ago' +%FT%TZ)" ]]; then
+            gh release download site --pattern catalog.json.gz --dir out
+            exit 0
+          fi
+          echo "No stored catalog of the last three days: fetching it"
+          if node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz; then
+            gh release upload site out/catalog.json.gz --clobber
+          elif [ -n "$updated" ]; then
+            gh release download site --pattern catalog.json.gz --dir out
+          fi
+
+      # Each deploy replaces the whole site, which is what drops the days that
+      # left the 29-day window.
+      - name: Build website
+        if: steps.live.outputs.build == 'true'
+        run: node --max-old-space-size=4096 collector/build-site.mjs --data data --live live --catalog out/catalog.json.gz --out _site
+
+      - name: Upload website
+        id: site
+        if: steps.live.outputs.build == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          retention-days: 1
+
+  # Deploys the site to GitHub Pages (Settings > Pages > Source: GitHub Actions).
+  pages:
+    needs: build
+    if: needs.build.outputs.site == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deploy
+        uses: actions/deploy-pages@v5

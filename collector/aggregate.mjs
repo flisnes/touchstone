@@ -21,18 +21,19 @@
 //
 // For the last --hourly-days days (default HOURLY_DAYS) it also writes
 // <data>/hourly/<region>/<YYYY-MM-DD>.json.gz with one price per scan
-// (lib/hourly.mjs), from which the data packs get their hourly prices. A day
-// of those that has its daily file but no hourly one gets the hourly file
-// only. Hourly files of older days are deleted.
+// (lib/hourly.mjs), from which the data packs get their hourly prices and the
+// website its readings. A day of those that has its daily file but no hourly
+// one, or one written before the lowest price and the quantity were added,
+// gets the hourly file only. Hourly files of older days are deleted.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { HOURLY_DAYS, hourlyFile, hourlyOf } from './lib/hourly.mjs';
+import { HOURLY_DAYS, hasAllFields, hourlyFile, hourlyOf, readHourly } from './lib/hourly.mjs';
 import { addDays, oldestKeptDay, utcToday } from './lib/retention.mjs';
 import { addSales, compareHouse, houseState, weightedMedian } from './lib/sales.mjs';
 import { FORMAT } from './lib/scan.mjs';
-import { dataVersion, reduceScan, stampSeconds } from './lib/snapshots.mjs';
+import { dataTime, dataVersion, reduceScan, stampSeconds } from './lib/snapshots.mjs';
 import { median } from './lib/stats.mjs';
 
 const { values: args } = parseArgs({
@@ -69,7 +70,13 @@ for (const f of files) {
 }
 scans.sort((a, b) => a.name.localeCompare(b.name));
 const needsDaily = (day) => args.force || !existsSync(join(outDir, `${day}.json.gz`));
-const needsHourly = (day) => wantsHourly(day) && (args.force || !existsSync(hourlyFile(hourlyDir, day)));
+const complete = new Map();
+const hasHourly = (day) => {
+  const file = hourlyFile(hourlyDir, day);
+  if (!complete.has(day)) complete.set(day, existsSync(file) && hasAllFields(readHourly(file)));
+  return complete.get(day);
+};
+const needsHourly = (day) => wantsHourly(day) && (args.force || !hasHourly(day));
 const days = [...new Set(scans.map((s) => s.day))].filter((day) =>
   day >= oldest && (needsDaily(day) || needsHourly(day)));
 
@@ -111,7 +118,7 @@ for (const day of days) {
     if (entry !== lead) {
       const snap = reduceScan(scan);
       snaps.push(snap);
-      entries.push({ stamp: entry.stamp, version: key, houses: snap.houses });
+      entries.push({ stamp: entry.stamp, version: key, time: dataTime(scan), houses: snap.houses });
       lastStamp = entry.stamp;
     }
   }
@@ -125,6 +132,7 @@ for (const day of days) {
     const file = hourlyFile(hourlyDir, day);
     writeFileSync(file, gzipSync(JSON.stringify(hourlyOf(day, args.region, entries))));
     console.log(`${day}: ${entries.length} scans -> ${file}`);
+    complete.set(day, true);
   }
 }
 

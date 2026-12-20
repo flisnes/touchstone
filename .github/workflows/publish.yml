@@ -1,5 +1,9 @@
 name: Publish daily data and addon release
 
+# Aggregates each completed day and publishes the data packs. The website is
+# built and deployed by site.yml, which runs after this workflow and after
+# every collection run; its trigger names this workflow, so keep the two in
+# step when renaming it.
 on:
   schedule:
     - cron: '47 0 * * *'
@@ -40,8 +44,6 @@ jobs:
     runs-on: ubuntu-latest
     # A backfill aggregates about 700 scans for each large region.
     timeout-minutes: 150
-    outputs:
-      site: ${{ steps.site.outcome }}
     steps:
       # With the tags, which give the addon's version (git describe).
       - uses: actions/checkout@v4
@@ -70,8 +72,9 @@ jobs:
       # Per region: download the scans of days without an aggregate (all days
       # on a backfill) and the last scan before each such day, which starts
       # the day's sales estimates, and of days of the last week without hourly
-      # prices (the first run after they were introduced, or after a failed
-      # run), aggregate them, and delete the scans to free disk space
+      # prices or with hourly prices that lack a reading (the first run after
+      # one was introduced, or after a failed run), aggregate them, and delete
+      # the scans to free disk space
       # (a full backfill is about 15 GB, at most 8 GB of it at a time). Regions that are no longer listed
       # but still have daily files are included so their old days get deleted.
       - name: Aggregate completed days and drop expired ones
@@ -105,11 +108,10 @@ jobs:
           commit=$(git commit-tree "$tree" -m "Daily aggregates as of $(date -u +%F)")
           git push --force origin "${commit}:refs/heads/data"
 
-      # Item names, icons and recipes are fetched on every run and not stored.
-      # Without them the site shows item ids, the addon's search has no names
-      # and neither shows crafting costs, so a failed fetch stops neither the
-      # release nor the deploy, and the step runs even if an earlier one
-      # failed, for the website.
+      # Item names, icons and recipes are fetched on every run. Without them
+      # the site shows item ids, the addon's search has no names and neither
+      # shows crafting costs, so a failed fetch does not stop the release, and
+      # the step runs even if an earlier one failed, for the website.
       # Tooltips are fetched for the items listed in the data worktree and the
       # items recipes refer to: about 12,500 requests and 6 minutes.
       - name: Fetch item names, icons, tooltips and recipes
@@ -119,6 +121,26 @@ jobs:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
         run: node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz
+
+      # site.yml builds the website after every scan and takes the catalog
+      # from the release "site" of the data repository. If today's fetch
+      # failed, the stored catalog stays.
+      - name: Keep the catalog for the website builds
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_REPO: ${{ env.DATA_REPO }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ ! -f out/catalog.json.gz ]; then
+            echo "::warning title=No item catalog::The website keeps the catalog of an earlier run."
+            exit 0
+          fi
+          if ! gh release view site > /dev/null 2>&1; then
+            gh release create site --prerelease --latest=false --title "Website data" \
+              --notes "What the website build keeps between its runs: the readings of the days that are not complete yet, and the item catalog of the last daily run. Source: Blizzard Entertainment."
+          fi
+          gh release upload site out/catalog.json.gz --clobber
 
       # One data pack per region of PACK_REGIONS: the addon Touchstone_Data_<REGION>
       # (collector/build-lua.mjs), zipped on its own, with the daily prices of
@@ -198,20 +220,6 @@ jobs:
           fi
           exit "$status"
 
-      # The website steps run even if the addon steps failed: each deploy
-      # replaces the whole site, which is what drops days that left the window.
-      - name: Build website
-        if: ${{ !cancelled() }}
-        run: node collector/build-site.mjs --data data --catalog out/catalog.json.gz --out _site
-
-      - name: Upload website
-        id: site
-        if: ${{ !cancelled() }}
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-          retention-days: 1
-
       - name: Delete scans older than 29 days
         if: always()
         env:
@@ -232,21 +240,3 @@ jobs:
             while read -r tag; do
               gh release delete "$tag" --yes --cleanup-tag
             done
-
-  # Deploys the site built by the publish job to GitHub Pages
-  # (Settings > Pages > Source: GitHub Actions).
-  pages:
-    needs: publish
-    if: ${{ !cancelled() && needs.publish.outputs.site == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - name: Deploy website
-        id: deploy
-        uses: actions/deploy-pages@v5

@@ -4,14 +4,21 @@
 # skipping today and days that already have a daily aggregate in data/daily,
 # unless BACKFILL is "true", plus the last scan before each day downloaded.
 # A day of the last HOURLY_DAYS days (default 7, as in collector/lib/hourly.mjs)
-# is also downloaded if it has no hourly prices in data/hourly, which
-# aggregate.mjs then writes.
+# is also downloaded if it has no hourly prices in data/hourly, or hourly
+# prices from before the lowest price and the quantity were added (a file
+# without "fields"), which aggregate.mjs then writes.
 # Needs GH_REPO and GH_TOKEN.
 set -euo pipefail
 
 region=$1
 dir=$2
 mkdir -p "$dir"
+
+# Whether an hourly file has every reading: "fields" is among its first keys.
+# In a subshell without pipefail, since head ends the pipe early.
+has_fields() {
+  (set +o pipefail; gzip -dc "$1" 2>/dev/null | head -c 300 | grep -q '"fields"')
+}
 
 if ! release_id=$(gh api "repos/${GH_REPO}/releases/tags/scans-${region}" --jq .id 2>/dev/null); then
   echo "${region}: no scans release"
@@ -34,7 +41,7 @@ while read -r name; do
   daily="data/daily/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
   hourly="data/hourly/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
   if [ "${BACKFILL:-}" != true ] && [ -f "$daily" ]; then
-    if [ "$hourly_days" -le 0 ] || [[ "$day" < "$hourly_oldest" ]] || [ -f "$hourly" ]; then
+    if [ "$hourly_days" -le 0 ] || [[ "$day" < "$hourly_oldest" ]] || { [ -f "$hourly" ] && has_fields "$hourly"; }; then
       continue
     fi
   fi

@@ -12,6 +12,13 @@ export function dataVersion(scan) {
   return entries.map(([id, h]) => `${id}=${h.lastModified}`).join(';');
 }
 
+// When the API made a scan's data: the newest of the houses' Last-Modified
+// times, in seconds since the epoch, or null without any.
+export function dataTime(scan) {
+  const times = Object.values(scan.houses).map((h) => Date.parse(h.lastModified)).filter((v) => !Number.isNaN(v));
+  return times.length > 0 ? Math.max(...times) / 1000 : null;
+}
+
 // { houses: { houseId: { name, items: { itemId: [minUnit, medianUnit, quantity] } } } }
 export function reduceScan(scan) {
   const houses = {};

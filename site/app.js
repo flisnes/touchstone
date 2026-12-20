@@ -25,6 +25,10 @@ const state = {
   items: new Map(),
   visible: [],
   stale: false,
+  // The times of the scans with readings, in seconds since the epoch, oldest
+  // first, and for each whether it is inside the retention window.
+  times: [],
+  readingShown: [],
   house: null,
   rows: [],
   filtered: [],
@@ -42,13 +46,20 @@ const state = {
 };
 let routeToken = 0;
 let chartObserver = null;
+// 'hours': one point per scan for the last days. 'days': one per day.
+let chartView = 'hours';
 
 // ---------- data ----------
 
+// The site is replaced about every hour, and browsers keep its files for ten
+// minutes. Data files carry the time of the build in their address, so that
+// all of them are of one build; regions.json, which holds that time, is
+// asked for anew on every visit.
 const cache = new Map();
 function getJson(path) {
   if (!cache.has(path)) {
-    const request = fetch(path).then((res) => {
+    const url = state.config ? `${path}?v=${Date.parse(state.config.generated)}` : path;
+    const request = fetch(url, state.config ? {} : { cache: 'no-cache' }).then((res) => {
       if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
       return res.json();
     });
@@ -129,6 +140,63 @@ async function loadCrafting() {
   return index;
 }
 
+// The item's readings by house id: [low, median, qty], each as text
+// (encodeReadings in collector/lib/hourly.mjs). {} on a site without readings.
+function itemReadings(region, itemId) {
+  if (state.times.length === 0) return Promise.resolve({});
+  return getJson(`data/${region}/readings/${itemId % state.config.buckets}.json`)
+    .then((bucket) => bucket[itemId] ?? {}, () => ({}));
+}
+
+// One value per entry of state.times: the text has a value where it changes,
+// nothing while it stays as it is, and "-" where the item leaves the listings.
+function decodeReadings(text = '') {
+  const parts = text.split(',');
+  let prev = null;
+  return state.times.map((_, i) => {
+    const token = parts[i] ?? '';
+    if (token === '-') prev = null;
+    else if (token !== '') prev = Number(token);
+    return prev;
+  });
+}
+
+// The readings of one house for an item: { low, median, qty }, each with one
+// value per entry of state.times, or null without any. A group has the median
+// of its houses' values, as its daily values have. Readings older than the
+// retention window are left out.
+function houseReadings(all, house) {
+  const members = house.id == null
+    ? state.meta.houses.filter((h) => h.id != null && h.name === house.name)
+    : [house];
+  const decoded = members.map((h) => all[h.key]).filter(Boolean).map((texts) => texts.map(decodeReadings));
+  if (decoded.length === 0) return null;
+  const pick = (k) => state.times.map((_, i) => {
+    if (!state.readingShown[i]) return null;
+    if (decoded.length === 1) return decoded[0][k][i];
+    return medianOf(decoded.map((d) => d[k][i]).filter((v) => v != null));
+  });
+  const readings = { low: pick(0), median: pick(1), qty: pick(2) };
+  return readings.median.some((v) => v != null) ? readings : null;
+}
+
+// The newest reading with the item: { i, time, low, median, qty }, or null
+// without one that has a lowest price (readings from before 20 Dec 2026 have
+// the median only).
+function newestReading(readings) {
+  if (!readings) return null;
+  const i = lastIndex(readings.median);
+  if (i < 0 || readings.low[i] == null) return null;
+  return { i, time: state.times[i], low: readings.low[i], median: readings.median[i], qty: readings.qty[i] };
+}
+
+function medianOf(values) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
 // ---------- routing ----------
 
 function parseHash() {
@@ -172,6 +240,9 @@ async function route() {
       Object.assign(state, { region, meta: loaded.meta, items: loaded.items, house: null });
       state.visible = visibleDays(state.meta.days, state.config.retentionDays);
       state.stale = state.visible.some((v) => !v);
+      state.times = state.meta.readings ?? [];
+      const cutoff = Date.now() / 1000 - state.config.retentionDays * 86400;
+      state.readingShown = state.times.map((t) => t >= cutoff);
       fillRulesets();
       fillFilters();
     }
@@ -350,17 +421,24 @@ function wireControls() {
 
 // ---------- browse table ----------
 
-function toRow([id, latest, low, qty, day, median, days, soldPerDay = null, salePrice = null, priceChange = null, salesChange = null]) {
+// The prices and the quantity are those of the item's newest reading, or,
+// without one, the daily values of its latest day.
+function toRow([id, latest, low, qty, day, median, days, soldPerDay = null, salePrice = null, priceChange = null, salesChange = null,
+  reading = null, readingLow = null, readingMedian = null, readingQty = null]) {
   const fresh = day != null && state.visible[day];
+  const live = reading != null && readingLow != null && state.readingShown[reading];
   const item = state.items.get(id) ?? { id, name: null, local: null, quality: null, classId: null, icon: null };
   const row = {
     id,
     item,
     name: item.name ?? `Item ${id}`,
-    latest: fresh ? latest : null,
-    low: fresh ? low : null,
-    qty: fresh ? qty : null,
+    latest: live ? readingMedian : fresh ? latest : null,
+    low: live ? readingLow : fresh ? low : null,
+    qty: live ? readingQty : fresh ? qty : null,
     day: fresh ? day : null,
+    // Index and time of the reading shown, or null.
+    reading: live ? reading : null,
+    at: live ? state.times[reading] : null,
     // The window median and day count include every window day, so they are
     // left out once any day has expired.
     median: state.stale ? null : median,
@@ -422,7 +500,9 @@ function renderRows() {
     if (r.id === state.item) tr.setAttribute('aria-current', 'true');
     const nameCell = el('td', { class: 'name-cell' }, itemLink(r.item, hashFor(state.region, state.house, r.id)));
     const low = el('td', { class: 'num strong' }, money(r.low));
-    if (r.day != null && r.day < last) low.append(el('span', { class: 'ago' }, `${last - r.day + 1}d ago`));
+    if (r.at != null) {
+      if (r.reading < state.times.length - 1) low.append(el('span', { class: 'ago' }, `${age(r.at)} ago`));
+    } else if (r.day != null && r.day < last) low.append(el('span', { class: 'ago' }, `${last - r.day + 1}d ago`));
     tr.append(
       nameCell,
       low,
@@ -440,7 +520,9 @@ function renderRows() {
   const items = total - recipes;
   const of = items === state.rows.length ? '' : ` of ${state.rows.length.toLocaleString('en-US')}`;
   const extra = recipes > 0 ? `, and ${recipes.toLocaleString('en-US')} recipe${recipes > 1 ? 's' : ''} with no listed item` : '';
-  $('count').textContent = `${items.toLocaleString('en-US')}${of} items listed in the last 29 days${extra}`;
+  const newest = state.readingShown.at(-1) ? state.times.at(-1) : null;
+  const prices = newest == null ? '' : `. Prices of ${formatTime(newest)}, ${age(newest)} ago`;
+  $('count').textContent = `${items.toLocaleString('en-US')}${of} items listed in the last 29 days${extra}${prices}`;
   const more = $('more');
   more.hidden = state.shown >= total;
   more.textContent = `Show ${Math.min(PAGE, total - state.shown)} more`;
@@ -654,19 +736,20 @@ async function renderDetail(token) {
   }
   if (state.item == null) {
     panel.className = 'detail empty';
-    panel.replaceChildren(el('p', {}, 'Select an item to see its tooltip, the lowest listing and the price it sells for, how many sell a day and how its market is moving, its daily prices, how it is crafted and what it costs to craft, and its prices and sales in the other auction houses.'));
+    panel.replaceChildren(el('p', {}, 'Select an item to see its tooltip, the lowest listing and the price it sells for, how many sell a day and how its market is moving, its prices by the hour and by the day, how it is crafted and what it costs to craft, and its prices and sales in the other auction houses.'));
     delete panel.dataset.selected;
     return;
   }
   const region = state.region;
   const house = state.house;
   const id = state.item;
-  const [all, lines] = await Promise.all([itemSeries(region, id), itemTooltip(id)]);
+  const [all, lines, allReadings] = await Promise.all([itemSeries(region, id), itemTooltip(id), itemReadings(region, id)]);
   if (token !== routeToken) return;
 
   const item = itemInfo(id);
   const houseInfo = state.meta.houses.find((h) => h.key === house);
   const series = visibleSeries(all[house]);
+  const readings = houseReadings(allReadings, houseInfo);
 
   const h2 = el('h2', { class: `q-${item.quality ?? 'COMMON'}` }, item.name ?? `Item ${id}`);
   if (item.local) h2.append(el('span', { class: 'local' }, item.local));
@@ -683,24 +766,15 @@ async function renderDetail(token) {
       ? 'All listings of this item in this house are older than 30 days and are hidden.'
       : 'Not listed in this auction house in the last 29 days.'));
   } else {
-    parts.push(...summarySections(series));
+    parts.push(...summarySections(series, readings));
   }
   parts.push(...craftingSections(id));
   if (listed) {
-    const chart = el('div', { class: 'chart' });
-    parts.push(legend(), chart);
-    parts.push(el('p', { class: 'note' },
-      'Daily median: the median of the day\'s scan medians, weighted by quantity. Typical lowest listing: the median of the day\'s lowest buyouts. ' +
-      'Sold: units that left an auction before it could expire, counted from one scan to the next. Units listed and sold between two scans are missed, and a cancelled cheapest auction counts as a sale, so this is an estimate. ' +
-      'Sale price: the price at which half of the estimated units sold.'));
+    parts.push(...chartSection(series, readings));
+    if (readings) parts.push(readingsTable(readings));
     parts.push(dailyTable(series));
-    requestAnimationFrame(() => {
-      drawChart(chart, series);
-      chartObserver = new ResizeObserver(() => drawChart(chart, series));
-      chartObserver.observe(chart);
-    });
   }
-  parts.push(houseTable(all, id));
+  parts.push(houseTable(all, id, allReadings));
   const usedIn = usedInSection(id);
   if (usedIn) parts.push(usedIn);
   showDetail(panel, parts);
@@ -983,16 +1057,18 @@ function tileGrid() {
 
 // Prices first, led by the cheapest listing (what a buyer pays) and the sale
 // price, then the market: sales, stock, trends and the signal.
-function summarySections(series) {
+function summarySections(series, readings) {
   const median = series[MEDIAN];
   const last = lastIndex(median);
   const latest = median[last];
   const stats = seriesStats(median);
   const market = itemMarket(series);
   const day = formatDate(state.meta.days[last]);
+  const now = newestReading(readings);
 
   const prices = tileGrid();
-  prices.tile('Lowest listing', money(series[LOW][last]), `typical cheapest buyout, ${day}`, 'primary');
+  if (now) prices.tile('Lowest listing', money(now.low), `cheapest buyout, ${formatTime(now.time)}`, 'primary');
+  else prices.tile('Lowest listing', money(series[LOW][last]), `typical cheapest buyout, ${day}`, 'primary');
   prices.tile('Sale price', money(market.salePrice), market.salePrice == null
     ? `no sales seen in the last ${RECENT_DAYS} days`
     : `half of the units sold in the last ${RECENT_DAYS} days sold for less`, 'primary');
@@ -1014,7 +1090,13 @@ function summarySections(series) {
   if (market.soldPerDay == null) soldHint = `needs ${MIN_COMPARE_DAYS} days of sales estimates`;
   else if (market.salesChange != null) soldHint = `${percent(market.salesChange)} against the days before`;
   m.tile('Sold per day', rate(market.soldPerDay), soldHint);
-  m.tile('Listed', count(series[QTY][last]), market.stockDays == null ? `daily mean, ${day}` : `lasts ${duration(market.stockDays)} at this rate`);
+  if (now) {
+    m.tile('Listed', count(now.qty), market.soldPerDay > 0 && now.qty != null
+      ? `lasts ${duration(now.qty / market.soldPerDay)} at this rate`
+      : formatTime(now.time));
+  } else {
+    m.tile('Listed', count(series[QTY][last]), market.stockDays == null ? `daily mean, ${day}` : `lasts ${duration(market.stockDays)} at this rate`);
+  }
   m.tile('Price change', market.priceChange == null ? dash() : percent(market.priceChange), market.priceChange == null
     ? `needs listings on ${MIN_COMPARE_DAYS} days before the last ${RECENT_DAYS}`
     : `daily median, last ${RECENT_DAYS} days against the days before`);
@@ -1071,13 +1153,21 @@ function verdict(latest, median, stats) {
   return { label, hint: `${rel}, cheaper than ${share}% of days` };
 }
 
-function legend() {
+// hours: for the chart with one point per scan (drawReadings).
+function legend(hours = false) {
   const box = el('div', { class: 'legend' });
   const key = (cls, color, label) => {
     const span = el('span');
     span.append(el('span', { class: `key ${cls}`, style: `background:${color}` }), label);
     box.append(span);
   };
+  if (hours) {
+    key('', 'var(--series-1)', 'Median listing');
+    key('', 'var(--series-2)', 'Lowest listing');
+    key('bar', 'var(--qty)', 'Quantity listed');
+    key('bar', 'var(--sold)', 'Sold per day (estimated)');
+    return box;
+  }
   key('', 'var(--series-1)', 'Daily median');
   key('', 'var(--series-2)', 'Typical lowest listing');
   key('', 'var(--series-3)', 'Sale price');
@@ -1111,7 +1201,7 @@ function dailyTable(series) {
   return details;
 }
 
-function houseTable(all, id) {
+function houseTable(all, id, allReadings) {
   const wrap = el('div');
   wrap.append(el('h3', {}, 'All auction houses'));
   const table = el('table', { class: 'small' });
@@ -1127,8 +1217,9 @@ function houseTable(all, id) {
     const market = itemMarket(s);
     const tr = el('tr', {}, el('td', {}, el('a', { href: hashFor(state.region, house.key, id) }, houseLabel(house))));
     if (house.key === state.house) tr.setAttribute('aria-current', 'true');
+    const now = newestReading(houseReadings(allReadings, house));
     tr.append(
-      el('td', { class: 'num' }, money(s[LOW][lastIndex(s[MEDIAN])])),
+      el('td', { class: 'num' }, money(now ? now.low : s[LOW][lastIndex(s[MEDIAN])])),
       el('td', { class: 'num' }, money(market.salePrice)),
       el('td', { class: 'num' }, rate(market.soldPerDay)));
     tbody.append(tr);
@@ -1136,7 +1227,7 @@ function houseTable(all, id) {
   if (!tbody.children.length) return el('p', { class: 'note' }, 'Not listed in any auction house in the last 29 days.');
   table.append(tbody);
   wrap.append(el('div', { class: 'table-wrap' }, table));
-  wrap.append(el('p', { class: 'note' }, `Lowest: typical lowest listing on the latest day. Sale price and sold per day: last ${RECENT_DAYS} days. A row for all rulesets shows the median of that faction's houses.`));
+  wrap.append(el('p', { class: 'note' }, `Lowest: the lowest listing in the newest scan with the item. Sale price and sold per day: last ${RECENT_DAYS} days. A row for all rulesets shows the median of that faction's houses.`));
   return wrap;
 }
 
@@ -1295,6 +1386,250 @@ function drawChart(container, series) {
   container.replaceChildren(svg, tooltip);
 }
 
+const DAYS_NOTE = 'Daily median: the median of the day\'s scan medians, weighted by quantity. Typical lowest listing: the median of the day\'s lowest buyouts. ' +
+  'Sold: units that left an auction before it could expire, counted from one scan to the next. Units listed and sold between two scans are missed, and a cancelled cheapest auction counts as a sale, so this is an estimate. ' +
+  'Sale price: the price at which half of the estimated units sold.';
+const HOURS_NOTE = 'One reading per scan: the auction house data changes once an hour. Lowest listing: the cheapest buyout in the scan. Median listing: the price at which half of the listed units cost less. ' +
+  'Sold is counted per day (UTC) and is an estimate: units that left an auction before it could expire. Times are in your time zone.';
+
+// The chart with its legend and note, and, with readings, the choice between
+// one point per scan for the last days and one per day for the window.
+function chartSection(series, readings) {
+  const chart = el('div', { class: 'chart' });
+  const legendBox = el('div');
+  const note = el('p', { class: 'note' });
+  const parts = [];
+  const draw = () => {
+    const hours = readings != null && chartView === 'hours';
+    legendBox.replaceChildren(legend(hours));
+    note.textContent = hours ? HOURS_NOTE : DAYS_NOTE;
+    if (hours) drawReadings(chart, readings, series);
+    else drawChart(chart, series);
+  };
+  if (readings) {
+    const first = state.readingShown.indexOf(true);
+    const span = Math.max(1, Math.round((state.times.at(-1) - state.times[first]) / 86400));
+    const views = el('div', { class: 'views', role: 'group', 'aria-label': 'Chart range' });
+    for (const [view, label] of [['hours', `Hourly, last ${span} days`], ['days', `Daily, ${state.meta.days.length} days`]]) {
+      const button = el('button', { type: 'button', 'aria-pressed': String(chartView === view) }, label);
+      button.addEventListener('click', () => {
+        chartView = view;
+        for (const other of views.children) other.setAttribute('aria-pressed', String(other === button));
+        draw();
+      });
+      views.append(button);
+    }
+    parts.push(views);
+  }
+  parts.push(legendBox, chart, note);
+  requestAnimationFrame(() => {
+    draw();
+    chartObserver = new ResizeObserver(draw);
+    chartObserver.observe(chart);
+  });
+  return parts;
+}
+
+function readingsTable(readings) {
+  const details = el('details');
+  details.append(el('summary', {}, 'Hourly values'));
+  const table = el('table', { class: 'small' });
+  table.append(el('thead', {}, el('tr', {},
+    el('th', {}, 'Scan'), el('th', { class: 'num' }, 'Lowest'), el('th', { class: 'num' }, 'Median'),
+    el('th', { class: 'num' }, 'Listed'))));
+  const tbody = el('tbody');
+  for (let i = state.times.length - 1; i >= 0; i--) {
+    if (!state.readingShown[i]) continue;
+    tbody.append(el('tr', {},
+      el('td', {}, formatTime(state.times[i])),
+      el('td', { class: 'num' }, money(readings.low[i])),
+      el('td', { class: 'num' }, money(readings.median[i])),
+      el('td', { class: 'num' }, count(readings.qty[i]))));
+  }
+  table.append(tbody);
+  details.append(el('div', { class: 'table-wrap' }, table));
+  return details;
+}
+
+// One point per scan on a time axis: the lowest and the median listing as
+// lines, the quantity listed as an area, and the units sold as one column per
+// UTC day, since sales are counted by day. Scans without the item break the
+// lines.
+function drawReadings(container, readings, series) {
+  const width = container.clientWidth;
+  if (width === 0) return;
+  const times = state.times;
+  const n = times.length;
+  const first = state.readingShown.indexOf(true);
+  const t0 = times[first];
+  const t1 = Math.max(times[n - 1], t0 + 3600);
+  const m = { left: 58, right: 10, top: 8 };
+  const priceH = 200;
+  const gap = 34;
+  const qtyH = 56;
+  // Sold per day, for the days the axis covers: [from, to, units].
+  const sold = [];
+  state.meta.days.forEach((day, d) => {
+    const units = soldOn(series, d);
+    const from = Date.parse(`${day}T00:00:00Z`) / 1000;
+    if (units != null && from + 86400 > t0 && from < t1) sold.push([Math.max(from, t0), Math.min(from + 86400, t1), units, day]);
+  });
+  const hasSold = sold.length > 0;
+  const soldGap = hasSold ? 30 : 0;
+  const soldH = hasSold ? 56 : 0;
+  const axisH = 22;
+  const height = m.top + priceH + gap + qtyH + soldGap + soldH + axisH;
+  const plotW = width - m.left - m.right;
+  const xt = (t) => m.left + ((t - t0) / (t1 - t0)) * plotW;
+  const x = (i) => xt(times[i]);
+
+  const prices = [...readings.median, ...readings.low].filter((v) => v != null);
+  const ticks = niceTicks(Math.min(...prices), Math.max(...prices), 4);
+  const lo = ticks[0];
+  const hi = ticks.at(-1);
+  const y = (v) => m.top + priceH - ((v - lo) / (hi - lo)) * priceH;
+  const qtyTop = m.top + priceH + gap;
+  const qtyMax = Math.max(1, ...readings.qty.filter((v) => v != null));
+  const qy = (v) => qtyTop + qtyH - (v / qtyMax) * qtyH;
+  const soldTop = qtyTop + qtyH + soldGap;
+  const soldMax = Math.max(1, ...sold.map((s) => s[2]));
+  const sy = (v) => soldTop + soldH - (v / soldMax) * soldH;
+  const bottom = hasSold ? soldTop + soldH : qtyTop + qtyH;
+
+  const svg = svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: 0, role: 'img',
+    'aria-label': `Lowest and median listing in each of ${n - first} scans, with the quantity listed and the units sold per day. Use the arrow keys to read each scan.` });
+
+  for (const t of ticks) {
+    svg.append(svgEl('line', { x1: m.left, x2: width - m.right, y1: y(t), y2: y(t), stroke: 'var(--grid)', 'stroke-width': 1 }));
+    svg.append(svgText(m.left - 6, y(t) + 4, moneyShort(t), 'end'));
+  }
+  // A line and a date at each midnight of the viewer's time zone.
+  const midnight = new Date(t0 * 1000);
+  midnight.setHours(24, 0, 0, 0);
+  const dayW = (86400 / (t1 - t0)) * plotW;
+  const step = Math.max(1, Math.ceil(56 / dayW));
+  for (let k = 0; midnight.getTime() / 1000 <= t1; k++, midnight.setDate(midnight.getDate() + 1)) {
+    const mx = xt(midnight.getTime() / 1000);
+    svg.append(svgEl('line', { x1: mx, x2: mx, y1: m.top, y2: bottom, stroke: 'var(--grid)', 'stroke-width': 1 }));
+    if (k % step === 0 && mx + 44 < width) {
+      svg.append(svgText(mx + 4, bottom + 16, midnight.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), 'start'));
+    }
+  }
+  svg.append(svgEl('line', { x1: m.left, x2: width - m.right, y1: qtyTop + qtyH, y2: qtyTop + qtyH, stroke: 'var(--axis)', 'stroke-width': 1 }));
+  svg.append(svgText(m.left - 6, qtyTop + 8, compact(qtyMax), 'end'));
+  svg.append(svgText(m.left - 6, qtyTop + qtyH, '0', 'end'));
+  svg.append(svgText(m.left, qtyTop - 8, 'Quantity listed', 'start'));
+  if (hasSold) {
+    svg.append(svgEl('line', { x1: m.left, x2: width - m.right, y1: soldTop + soldH, y2: soldTop + soldH, stroke: 'var(--axis)', 'stroke-width': 1 }));
+    svg.append(svgText(m.left - 6, soldTop + 8, compact(soldMax), 'end'));
+    svg.append(svgText(m.left - 6, soldTop + soldH, '0', 'end'));
+    svg.append(svgText(m.left, soldTop - 8, 'Sold per day (estimated)', 'start'));
+  }
+
+  // Quantity: each reading holds until the next scan.
+  const base = qtyTop + qtyH;
+  let area = '';
+  let open = false;
+  readings.qty.forEach((v, i) => {
+    if (i < first || v == null) {
+      if (open) area += `V${base}Z`;
+      open = false;
+      return;
+    }
+    const to = i + 1 < n ? x(i + 1) : x(i);
+    area += `${open ? '' : `M${x(i).toFixed(1)},${base}`}V${qy(v).toFixed(1)}H${to.toFixed(1)}`;
+    open = true;
+  });
+  if (open) area += `V${base}Z`;
+  svg.append(svgEl('path', { d: area, fill: 'var(--qty)' }));
+  for (const [from, to, units] of sold) {
+    if (units <= 0) continue;
+    const w = Math.max(1, xt(to) - xt(from) - 2);
+    svg.append(svgEl('path', { d: topRoundedBar(xt(from) + 1, sy(units), w, soldTop + soldH - sy(units), Math.min(4, w / 2)), fill: 'var(--sold)' }));
+  }
+
+  const lines = [['median', 'var(--series-1)'], ['low', 'var(--series-2)']];
+  for (const [key, color] of [...lines].reverse()) {
+    const values = readings[key];
+    svg.append(svgEl('path', { d: linePath(values, x, y), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    values.forEach((v, i) => {
+      const isolated = v != null && values[i - 1] == null && values[i + 1] == null;
+      if (isolated || (v != null && i === lastIndex(values))) {
+        svg.append(svgEl('circle', { cx: x(i), cy: y(v), r: isolated && i !== lastIndex(values) ? 2 : 4, fill: color, stroke: 'var(--surface)', 'stroke-width': isolated && i !== lastIndex(values) ? 0 : 2 }));
+      }
+    });
+  }
+
+  const cross = svgEl('line', { y1: m.top, y2: bottom, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden' });
+  const dots = lines.map(([, color]) => svgEl('circle', { r: 4, fill: color, stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }));
+  svg.append(cross, ...dots);
+  const hit = svgEl('rect', { x: m.left, y: m.top, width: plotW, height: bottom - m.top, fill: 'transparent' });
+  svg.append(hit);
+
+  const tooltip = el('div', { class: 'tooltip', hidden: '' });
+  let current = null;
+  const show = (i) => {
+    current = Math.max(first, Math.min(n - 1, i));
+    cross.setAttribute('x1', x(current));
+    cross.setAttribute('x2', x(current));
+    cross.setAttribute('visibility', 'visible');
+    lines.forEach(([key], k) => {
+      const v = readings[key][current];
+      dots[k].setAttribute('visibility', v == null ? 'hidden' : 'visible');
+      if (v != null) {
+        dots[k].setAttribute('cx', x(current));
+        dots[k].setAttribute('cy', y(v));
+      }
+    });
+    tooltip.replaceChildren(el('div', { class: 'date' }, formatTime(times[current])));
+    const row = (keyCls, color, value, label) => {
+      const r = el('div', { class: 'row' });
+      r.append(el('span', { class: `key ${keyCls}`, style: `background:${color}` }));
+      r.append(el('strong', {}, value), el('span', {}, label));
+      tooltip.append(r);
+    };
+    if (readings.median[current] == null) tooltip.append(el('div', {}, 'No listings'));
+    else {
+      row('', 'var(--series-2)', money(readings.low[current]), 'lowest');
+      row('', 'var(--series-1)', money(readings.median[current]), 'median');
+      row('bar', 'var(--qty)', count(readings.qty[current]), 'listed');
+    }
+    const day = sold.find(([from, to]) => times[current] >= from && times[current] < to);
+    if (day) row('bar', 'var(--sold)', count(day[2]), `sold on ${formatDate(day[3], true)} (UTC)`);
+    tooltip.hidden = false;
+    const left = x(current) + 12;
+    const tw = tooltip.offsetWidth;
+    tooltip.style.left = `${left + tw > width ? x(current) - 12 - tw : left}px`;
+  };
+  const hide = () => {
+    current = null;
+    tooltip.hidden = true;
+    cross.setAttribute('visibility', 'hidden');
+    for (const d of dots) d.setAttribute('visibility', 'hidden');
+  };
+  // The scan nearest to the pointer.
+  const fromPointer = (e) => {
+    const rect = svg.getBoundingClientRect();
+    const t = t0 + ((e.clientX - rect.left - m.left) / plotW) * (t1 - t0);
+    let best = first;
+    for (let i = first; i < n; i++) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
+    show(best);
+  };
+  hit.addEventListener('pointermove', fromPointer);
+  hit.addEventListener('pointerdown', fromPointer);
+  hit.addEventListener('pointerleave', hide);
+  svg.addEventListener('focus', () => show(Math.max(first, lastIndex(readings.median))));
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      show((current ?? n - 1) + (e.key === 'ArrowLeft' ? -1 : 1));
+    } else if (e.key === 'Escape') hide();
+  });
+
+  container.replaceChildren(svg, tooltip);
+}
+
 function linePath(values, x, y) {
   let d = '';
   let open = false;
@@ -1383,6 +1718,20 @@ function formatDate(iso, short = false) {
   return d.toLocaleDateString('en-GB', short
     ? { day: 'numeric', month: 'short', timeZone: 'UTC' }
     : { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+// A scan's time, in the viewer's time zone: "Sat 19 Dec, 15:02".
+function formatTime(seconds) {
+  return new Date(seconds * 1000).toLocaleString('en-GB',
+    { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+// How long ago a time was: "35 min", "5 h", "3 d".
+function age(seconds) {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+  if (minutes < 90) return `${minutes} min`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / 1440)} d`;
 }
 
 function titleCase(s) {

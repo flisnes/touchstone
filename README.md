@@ -5,7 +5,7 @@ Auction house price history for World of Warcraft: Forever, as an in-game addon 
 - **Addon:** prices in item tooltips, a Touchstone window with an item's market and price chart, price history in the auction house window, a log of your own auction trades, and marks on auctions priced near the vendor price.
 - **Website:** <https://flisnes.github.io/touchstone/> lists every item with its daily prices, estimated sales, market trends, in-game tooltip and crafting cost, for all four regions (EU, US, KR, TW).
 
-Prices are collected every hour from the Battle.net API and published once a day, covering the last 29 days. The addon gets its prices from a data pack: one for the EU region and one for US, published daily. KR and TW are on the website only for now.
+Prices are collected every hour from the Battle.net API and cover the last 29 days. The website shows each hour's prices; the data packs are published once a day. The addon gets its prices from a data pack: one for the EU region and one for US, published daily. KR and TW are on the website only for now.
 
 Data source: Blizzard Entertainment. Touchstone is not affiliated with or endorsed by Blizzard Entertainment. See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
 
@@ -69,10 +69,11 @@ Forever has no realms: all characters of one ruleset (PvP, Normal, RP or RP-PvP)
 
 ## Website
 
-The website lists the items of one auction house with the typical lowest listing, the latest daily median, the estimated units sold per day and a market signal. Search by name or item id, and filter by quality, type, profession or market signal.
+The website is updated after every scan, about once an hour. It lists the items of one auction house with the lowest and the median listing of the newest scan, the estimated units sold per day and a market signal. Search by name or item id, and filter by quality, type, profession or market signal.
 
 - Hover over an item to see its in-game tooltip.
-- Select an item to see its tooltip, the lowest listing and the price it sells for, a daily chart, how the latest price compares with the last 29 days, and its prices and sales in the other houses.
+- Select an item to see its tooltip, the lowest listing and the price it sells for, a chart, how the latest price compares with the last 29 days, and its prices and sales in the other houses.
+- The chart shows one reading per scan for the last 7 days and today (lowest listing, median listing and quantity listed), or one value per day for the 29 days. Sales are counted per day in both.
 - **Sales** are estimated: an auction that disappears before it can have expired, or a stack that shrinks, counts as sold, unless a cheaper identical auction stayed listed. Sales between two scans are missed and some cancels count as sales, so the figures are approximate. The sale price is the price at which half of those units sold.
 - **Market signals** compare the last 7 days with the days before, for example "Demand rising" (price and sales up) or "Cheaper, selling more" (price down, sales up). A thin market sells fewer than one a day.
 - Crafted items show their recipe: what it creates, the pattern, plans or formula that teaches it (or a trainer), the materials with their sale prices, the cost to craft, how that compares with the crafted item's sale price, and how many of it sell a day. Recipe items show the recipe they teach, and materials list the recipes they are used in. All of these link to each other.
@@ -81,7 +82,9 @@ The website lists the items of one auction house with the typical lowest listing
 
 ## How it works
 
-GitHub Actions in this repository fetch every auction house in all four regions twice an hour from the Battle.net Game Data API, and keep a scan each time the API has new data, which is once an hour. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the median of each scan, kept for 7 days and not part of the data packs yet), builds the data packs (EU and US), publishes the release, uploads each data pack to its CurseForge project and rebuilds the website. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+GitHub Actions in this repository fetch every auction house in all four regions twice an hour from the Battle.net Game Data API, and keep a scan each time the API has new data, which is once an hour. A daily run aggregates each completed day, estimates sales by following each auction from scan to scan, writes the day's hourly prices (the lowest price, the median and the quantity of each scan, kept for 7 days and not part of the data packs yet), builds the data packs (EU and US), publishes the release and uploads each data pack to its CurseForge project. The daily price is the median of that day's hourly medians, weighted by quantity, in copper per unit.
+
+The website is built and deployed after every collection run that stored a scan, and after the daily run (`site.yml`). It takes the daily values and the hourly prices of completed days from the daily run, and adds the readings of the current day from the new scans.
 
 A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file, `Data.lua`, written by `collector/build-lua.mjs`. It depends on `Touchstone`, which loads the pack of the player's region at login. Its `format` number tells the addon whether it can read the pack, so the two can be updated separately. The addon's version in a release comes from the newest `v*` tag. Pushing such a tag also uploads the addon to CurseForge, with the tag's message as the changelog (`release.yml`).
 
@@ -90,9 +93,9 @@ A data pack is a load-on-demand addon, `Touchstone_Data_<REGION>`, with one file
 | `addon/` | the addon (the data packs are generated, not in git) |
 | `collector/` | API client, aggregation, addon data and website build (Node.js) |
 | `site/` | the website |
-| `.github/workflows/` | collection, daily publishing, addon release and tests |
+| `.github/workflows/` | collection, daily publishing, website, addon release and tests |
 
-The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, keeps only the latest GitHub release, and replaces the website every day. The data packs hold Blizzard data, each the same 29 days. They are also published on CurseForge. The addon itself holds none.
+The [Blizzard Developer API Terms of Use](https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use) allow API data to be kept for 30 days. This project keeps the 29 complete days before today, keeps only the latest GitHub release, and replaces the website with every build. The data packs hold Blizzard data, each the same 29 days. They are also published on CurseForge. The addon itself holds none.
 
 ## License
 

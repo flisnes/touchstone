@@ -270,6 +270,20 @@ table { border-collapse: collapse; width: 100%; }
 .key { display: inline-block; width: 16px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
 .key.bar { width: 10px; height: 10px; border-radius: 2px; }
 
+.views { display: inline-flex; margin: 16px 0 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.views button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 12px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 0;
+  cursor: pointer;
+}
+.views button + button { border-left: 1px solid var(--border); }
+.views button[aria-pressed="true"] { color: var(--text); font-weight: 600; background: var(--grid); }
+.views button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.views + div .legend { margin-top: 8px; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart svg:focus { outline: none; }

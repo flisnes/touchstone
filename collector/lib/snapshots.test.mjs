@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeHouse } from './scan.mjs';
-import { dataVersion, reduceScan, stampSeconds } from './snapshots.mjs';
+import { dataTime, dataVersion, reduceScan, stampSeconds } from './snapshots.mjs';
 
 function scanOf(lastModified, unitPrice) {
   const house = (name) => encodeHouse({
@@ -24,4 +24,11 @@ test('version and reduction of a scan', () => {
   assert.deepEqual(reduceScan(scan).houses[114], {
     name: 'Horde Auction House', items: { 100: [500, 500, 1], 2589: [30, 30, 20] },
   });
+});
+
+test('the time of a scan\'s data is that of its newest house', () => {
+  const scan = scanOf('Sun, 29 Nov 2026 13:20:00 GMT', 30);
+  scan.houses[114].lastModified = 'Sun, 29 Nov 2026 13:20:40 GMT';
+  assert.equal(dataTime(scan), Date.UTC(2026, 10, 29, 13, 20, 40) / 1000);
+  assert.equal(dataTime(scanOf(undefined, 30)), null);
 });
