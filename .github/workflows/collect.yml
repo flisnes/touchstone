@@ -1,8 +1,12 @@
 name: Collect auction scan
 
-# Started every hour by the external trigger (tools/trigger, README "External
-# trigger"). There is no schedule here: GitHub's own ran hours late and
-# skipped most slots.
+# Started twice an hour by the external trigger (tools/trigger). There is no
+# schedule here: GitHub's own ran hours late and skipped most slots.
+#
+# The API replaces a region's data once an hour, at a minute that moves by
+# days, so no fixed minute stays clear of it. Each run fetches every house and
+# stores a scan only if its data is newer than that of the newest stored scan:
+# about one of two runs, and each version of the data is stored once.
 on:
   workflow_dispatch:
 
@@ -36,20 +40,46 @@ jobs:
         with:
           node-version: 22
 
+      # The label of a scan's asset holds the version of its data
+      # (collector/lib/versions.mjs). If the newest scan has none, or the
+      # assets cannot be listed, this run's scan is stored.
+      - name: Find the newest stored scan
+        id: stored
+        env:
+          TAG: scans-${{ matrix.region }}
+        run: |
+          label=""
+          if release_id=$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq .id); then
+            if assets=$(gh api --paginate "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" \
+              --jq '.[] | select(.name | startswith("scan-")) | "\(.name)\t\(.label // "")"'); then
+              label=$(sort <<< "$assets" | tail -n 1 | cut -f 2)
+            else
+              echo "::warning title=Stored scans not listed (${{ matrix.region }})::The scan of this run is stored without comparing its data with the newest stored scan."
+            fi
+          fi
+          echo "Newest stored scan: ${label:-not known}"
+          echo "label=${label}" >> "$GITHUB_OUTPUT"
+
       - name: Fetch all auction houses
         id: collect
-        run: node collector/collect.mjs --region "${{ matrix.region }}" --out out
+        run: node collector/collect.mjs --region "${{ matrix.region }}" --out out --stored-label "$STORED_LABEL"
         env:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+          STORED_LABEL: ${{ steps.stored.outputs.label }}
 
       # Scans are up to about 12 MB each, about 8 GB for the largest region
       # for 29 days. They are release assets because releases have no total size
       # limit, while artifacts count against a 500 MB storage quota on the
-      # free plan. One release per region keeps each under the 1000-asset limit.
+      # free plan. One release per region keeps each under the 1000-asset limit:
+      # one scan an hour is about 700 in 29 days.
+      # Skipped when the API still has the data of the newest stored scan.
       - name: Upload scan to the region's scans release
+        if: steps.collect.outputs.file != ''
         env:
           TAG: scans-${{ matrix.region }}
+          FILE: ${{ steps.collect.outputs.file }}
+          LABEL: ${{ steps.collect.outputs.label }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::Secret DATA_REPO_TOKEN is not set"
@@ -57,9 +87,9 @@ jobs:
           fi
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             gh release create "$TAG" --prerelease --latest=false --title "Auction scans ${{ matrix.region }}" \
-              --notes "Full auction house scans for region ${{ matrix.region }} from the last 29 days, one per collection run. Format: collector/lib/scan.mjs. Source: Blizzard Entertainment."
+              --notes "Full auction house scans for region ${{ matrix.region }} from the last 29 days, one per version of the API data, which is one an hour. Format: collector/lib/scan.mjs. Source: Blizzard Entertainment."
           fi
-          gh release upload "$TAG" "${{ steps.collect.outputs.file }}"
+          gh release upload "$TAG" "${FILE}${LABEL:+#${LABEL}}"
 
   prune:
     needs: collect
