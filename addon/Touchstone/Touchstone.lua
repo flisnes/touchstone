@@ -272,6 +272,69 @@ end
 
 local searchIndex     -- { { itemId, name in lower case }, ... } by name, made at the first search
 
+-- The names the data lacks. Blizzard's item API does not have every item, the
+-- newest ones least of all, so some listed items come without a name. The
+-- client knows them, in its own language, once it has loaded the item, which
+-- asking for it starts: at login the addon asks for each, a few at a time.
+local clientNames = {}      -- [itemId] = name
+local clientQualities = {}  -- [itemId] = quality as the game numbers it
+local nameless              -- [itemId] = true for the items still without a name
+local NAMES_PER_TICK = 20   -- items asked for every tenth of a second
+
+-- Takes an item's name from the client if it has it. Returns whether it did.
+local function learnName(itemId)
+	local name, _, quality = getItemInfo(itemId)
+	if not name or name == "" then return false end
+	clientNames[itemId], clientQualities[itemId] = name, quality
+	nameless[itemId] = nil
+	searchIndex = nil
+	return true
+end
+
+local nameEvents = CreateFrame("Frame")
+nameEvents:SetScript("OnEvent", function(_, _, itemId, success)
+	if not nameless or not nameless[itemId] then return end
+	if success then
+		learnName(itemId)
+	else
+		nameless[itemId] = nil
+	end
+	if not next(nameless) then nameEvents:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
+end)
+
+-- Asks the client for the names of the listed items that the data has none
+-- for. Called once, at login.
+local function learnMissingNames()
+	local names = itemNames()
+	if not names or not C_Timer or not C_Timer.NewTicker then return end
+	local queue = {}
+	nameless = {}
+	for _, house in pairs(DATA.houses) do
+		for itemId in pairs(house.items or {}) do
+			if not names[itemId] and not nameless[itemId] then
+				nameless[itemId] = true
+				queue[#queue + 1] = itemId
+			end
+		end
+	end
+	if #queue == 0 then return end
+	nameEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	local at = 0
+	local ticker
+	ticker = C_Timer.NewTicker(0.1, function()
+		for _ = 1, NAMES_PER_TICK do
+			at = at + 1
+			local itemId = queue[at]
+			if not itemId then
+				ticker:Cancel()
+				return
+			end
+			-- Without the name the client now loads the item, and tells when it has.
+			if nameless[itemId] then learnName(itemId) end
+		end
+	end)
+end
+
 -- Whether term starts a word of name.
 local function startsWord(name, term)
 	local from = 1
@@ -297,6 +360,9 @@ local function searchItems(text, limit)
 		for itemId, name in pairs(names) do
 			searchIndex[#searchIndex + 1] = { itemId, name:lower() }
 		end
+		for itemId, name in pairs(clientNames) do
+			if not names[itemId] then searchIndex[#searchIndex + 1] = { itemId, name:lower() } end
+		end
 		table.sort(searchIndex, function(a, b)
 			if a[2] ~= b[2] then return a[2] < b[2] end
 			return a[1] < b[1]
@@ -308,7 +374,8 @@ local function searchItems(text, limit)
 	end
 	query = table.concat(terms, " ")
 
-	local byId = query:match("^%d+$") and names[tonumber(query)] and tonumber(query) or nil
+	local byId = tonumber(query:match("^%d+$"))
+	if byId and not names[byId] and not clientNames[byId] then byId = nil end
 	local ranks = { {}, {}, {} }
 	local count = byId and 1 or 0
 	for _, entry in ipairs(searchIndex) do
@@ -343,15 +410,16 @@ end
 
 -- For the other files: what the data tells of an item besides its prices.
 ns.items = {
-	-- The English name, or nil.
+	-- The English name, or the client's for an item the data has no name for, or nil.
 	name = function(itemId)
 		local names = itemNames()
-		return names and names[itemId] or nil
+		return names and (names[itemId] or clientNames[itemId]) or nil
 	end,
 	-- The quality as the game numbers it (1 is Common), or nil without a name.
 	quality = function(itemId)
 		local names = itemNames()
-		if not names or not names[itemId] then return nil end
+		if not names then return nil end
+		if not names[itemId] then return clientQualities[itemId] end
 		return DATA.qualities and DATA.qualities[itemId] or 1
 	end,
 	search = searchItems,
@@ -1563,4 +1631,5 @@ events:SetScript("OnEvent", function(_, event)
 	chooseHouse()
 	hookTooltips()
 	hookAuctionHouse()
+	learnMissingNames()
 end)
