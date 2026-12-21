@@ -237,6 +237,18 @@ ns.prices = {
 	-- { values, n, labels }: one value per day, see getSeries.
 	series = function(itemId, field, house) return getSeries(itemId, false, field, house) end,
 	stats = getStats,
+	-- What tells the chance that a new auction sells in a house (Sell.lua,
+	-- collector/lib/sell.mjs): DATA.sell and the house's shift per length of
+	-- an auction. Nil if the data has none for the house.
+	sell = function(house)
+		local data = DATA and DATA.sell and house and DATA.houses[house]
+		if not data or type(data.sell) ~= "string" then return nil end
+		local shifts = {}
+		for field in (data.sell .. ","):gmatch("([^,]*),") do
+			shifts[#shifts + 1] = tonumber(field) or 0
+		end
+		return DATA.sell, shifts
+	end,
 	-- { label, text } of a "market.signal" value.
 	signal = function(key) return DATA and DATA.signals and key and DATA.signals[key] or nil end,
 	-- The time of the newest scan in the data, in seconds since the epoch.
@@ -881,6 +893,11 @@ end
 -- An item view: the item's name, the lines of the tooltip and the chart
 -- (Chart.lua). It lays itself out for the size it is given, so the same view
 -- serves the places inside the auction house window and the frame beside it.
+--
+-- In a sell view (v.sell) of an item whose chance to sell is known, it has
+-- the table of Sell.lua as well: above the chart in the frame beside the
+-- window, and in place of the chart inside the window, where a button
+-- switches between the two (db.sellHistory: the player chose the chart).
 local VIEW_PADDING = 8
 local ROW_HEIGHT, STACKED_ROW_HEIGHT = 15, 28
 local STACKED_BELOW = 230     -- inner width under which a line's price goes below its label
@@ -888,6 +905,16 @@ local MIN_PLOT_HEIGHT = 60
 local BUTTON_HEIGHT = 22
 
 local drawView
+
+local function createPageButton(v)
+	local button = ns.createButton(v, "", 64)
+	button:SetHeight(18)
+	button:SetScript("OnClick", function()
+		db.sellHistory = not db.sellHistory or nil
+		drawView(v, v.itemId)
+	end)
+	return button
+end
 
 local function createView(parent, name)
 	local v = CreateFrame("Frame", name, parent)
@@ -956,6 +983,45 @@ drawView = function(v, itemId)
 		y = y - 34
 	end
 
+	local chances = v.sell and ns.sell and ns.sell.has(itemId)
+	if v.table then v.table:Hide() end
+	if v.page then v.page:Hide() end
+	if chances then
+		v.table = v.table or ns.sell.create(v)
+		v.table:ClearAllPoints()
+		v.table:SetPoint("TOPLEFT", pad, y)
+	end
+	if chances and not v.header then
+		v.page = v.page or createPageButton(v)
+		v.page:ClearAllPoints()
+		v.page:Show()
+		if not db.sellHistory then
+			for _, row in ipairs(v.rows) do
+				row.label:SetText("")
+				row.value:SetText("")
+			end
+			v.compact:SetText("")
+			v.empty:Hide()
+			v.chart:Hide()
+			if v.mode then v.mode:Hide() end
+			v.table:Show()
+			ns.sell.draw(v.table, itemId, v.sell, inner, v.height - 2 * pad, 70)
+			-- Beside the line below the table's rows.
+			v.page:SetText("History")
+			v.page:SetPoint("BOTTOMRIGHT", v.table, "BOTTOMRIGHT", 0, 1)
+			return
+		end
+		v.page:SetText("Chances")
+		v.page:SetPoint("TOPRIGHT", -pad, -pad + 3)
+	elseif chances then
+		-- As many rows as leave room for the chart.
+		local room = v.height + y - pad - MIN_PLOT_HEIGHT - pad
+		if room >= ns.sell.height(2) then
+			v.table:Show()
+			y = y - ns.sell.draw(v.table, itemId, v.sell, inner, room, 0) - pad
+		end
+	end
+
 	local daily = getSeries(itemId)
 	local lines = daily and summaryLines(daily, itemId)
 	local stacked = inner < STACKED_BELOW
@@ -985,7 +1051,7 @@ drawView = function(v, itemId)
 	if lines and not v.header then
 		v.compact:ClearAllPoints()
 		v.compact:SetPoint("TOPLEFT", pad, y)
-		v.compact:SetWidth(inner)
+		v.compact:SetWidth(inner - (v.page and v.page:IsShown() and 70 or 0))
 		v.compact:SetText(compactText(lines))
 		y = y - 18
 	else
@@ -1063,6 +1129,7 @@ BINDING_NAME_TOUCHSTONE_ITEM = "Price history of the item under the mouse"
 local dock       -- the frame beside the window
 local inside     -- the view inside the window
 local focusItem
+local focusSelling  -- the item in focus is in the sell view of another addon
 local dismissed  -- the item whose view the player closed, until another comes into focus
 
 local function child(key)
@@ -1173,8 +1240,12 @@ local function showAuctionItem(itemId)
 	end
 	local host, space
 	if not db.ahPanelBeside then host, space = freeSpace(context, sell) end
+	-- The sell view the item is in: the game's sell frame, or true for the
+	-- sell view of another addon, whose price and quantity cannot be read.
+	local sellView = context == "sell" and sell or (context == "other" and focusSelling) or nil
 	if host then
 		inside = inside or createInside()
+		inside.sell = sellView
 		inside:ClearAllPoints()
 		inside:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 8, 8)
 		inside:SetFrameLevel((tonumber((host:GetFrameLevel())) or 1) + 30)
@@ -1189,6 +1260,7 @@ local function showAuctionItem(itemId)
 		end
 		local list = AuctionHouseFrame.CategoriesList
 		inside = inside or createInside()
+		inside.sell = nil
 		inside:ClearAllPoints()
 		inside:SetPoint("TOPLEFT", list, "TOPLEFT")
 		inside:SetFrameLevel((tonumber((list:GetFrameLevel())) or 1) + 30)
@@ -1198,6 +1270,7 @@ local function showAuctionItem(itemId)
 	else
 		if inside then inside:Hide() end
 		dock = dock or createDock()
+		dock.view.sell = sellView
 		drawView(dock.view, itemId)
 		dock:Show()
 		return
@@ -1207,11 +1280,18 @@ local function showAuctionItem(itemId)
 	inside:Show()
 end
 
-local function onAuctionItem(itemId)
+-- selling: whether the item is in the sell view of another addon, if the
+-- caller knows. A caller that does not leaves it as it is for the same item.
+local function onAuctionItem(itemId, selling)
 	if type(itemId) ~= "number" or not db or db.ahPanel == false or not DATA or not DATA.houses then return end
 	if not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then return end
 	-- Auctionator's undercut scan searches every owned auction in turn.
 	if AuctionatorCancellingFrame and AuctionatorCancellingFrame:IsShown() then return end
+	if selling ~= nil then
+		focusSelling = selling
+	elseif itemId ~= focusItem then
+		focusSelling = false
+	end
 	showAuctionItem(itemId)
 end
 
@@ -1224,7 +1304,7 @@ local function onDisplayMode()
 	if itemId then
 		showAuctionItem(itemId)
 	else
-		focusItem, dismissed = nil, nil
+		focusItem, focusSelling, dismissed = nil, false, nil
 		hideAuctionViews()
 	end
 end
@@ -1241,10 +1321,11 @@ local function hookAuctionator()
 	end
 	if #names == 0 then return end
 	local listener = {
-		ReceiveEvent = function(_, _, info)
+		ReceiveEvent = function(_, name, info)
 			if type(info) ~= "table" then return end
 			local link = type(info.itemLink) == "string" and info.itemLink:match("item:(%d+)")
-			onAuctionItem(tonumber(type(info.itemKey) == "table" and info.itemKey.itemID or info.itemID or link))
+			onAuctionItem(tonumber(type(info.itemKey) == "table" and info.itemKey.itemID or info.itemID or link),
+				selling.BagItemClicked ~= nil and name == selling.BagItemClicked)
 		end,
 	}
 	pcall(bus.Register, bus, listener, names)
@@ -1301,7 +1382,7 @@ local function hookAuctionHouse()
 			hookAuctionWindow()
 		end
 		if event == "AUCTION_HOUSE_CLOSED" then
-			focusItem = nil
+			focusItem, focusSelling = nil, false
 			hideAuctionViews()
 		elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
 			local itemId = type(arg) == "table" and arg.itemID or arg

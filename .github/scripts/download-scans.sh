@@ -2,7 +2,9 @@
 # Usage: download-scans.sh <region> <dir>
 # Downloads the region's scans from the "scans-<region>" release into <dir>,
 # skipping today and days that already have a daily aggregate in data/daily,
-# unless BACKFILL is "true", plus the last scan before each day downloaded.
+# unless BACKFILL is "true", plus the scans of the day before each day
+# downloaded and the last scan of the day before that: aggregate.mjs reads
+# them first, to know when the auctions that are still running were posted.
 # A day of the last HOURLY_DAYS days (default 7, as in collector/lib/hourly.mjs)
 # is also downloaded if it has no hourly prices in data/hourly, or hourly
 # prices from before the lowest price and the quantity were added (a file
@@ -28,16 +30,20 @@ fi
 today=$(date -u +%Y%m%d)
 hourly_days=${HOURLY_DAYS:-7}
 hourly_oldest=$(date -u -d "${hourly_days} days ago" +%Y%m%d)
-# A day's sales are counted from the last scan of the day before, so that
-# scan is downloaded too. Names sort by time.
-patterns=()
-prev=""
-while read -r name; do
+mapfile -t names < <(gh api --paginate "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" \
+  --jq ".[].name | select(startswith(\"scan-${region}-\"))" | sort)
+
+# The days to aggregate and the day before each of them (wanted), and the day
+# before that, of which the last scan is enough (tail).
+declare -A wanted=()
+declare -A tail=()
+declare -A last=()
+for name in "${names[@]}"; do
   stamp=${name#scan-"${region}"-}
   day=${stamp:0:8}
-  prev_name=$prev
-  prev=$name
+  last[$day]=$name
   [ "$day" = "$today" ] && continue
+  [ -n "${wanted[$day]:-}" ] && continue
   daily="data/daily/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
   hourly="data/hourly/${region}/${day:0:4}-${day:4:2}-${day:6:2}.json.gz"
   if [ "${BACKFILL:-}" != true ] && [ -f "$daily" ]; then
@@ -45,13 +51,19 @@ while read -r name; do
       continue
     fi
   fi
-  prev_stamp=${prev_name#scan-"${region}"-}
-  if [ -n "$prev_name" ] && [ "${prev_stamp:0:8}" != "$day" ] && [ "${patterns[*]: -1}" != "$prev_name" ]; then
-    patterns+=(--pattern "$prev_name")
+  wanted[$day]=1
+  wanted[$(date -u -d "${day} -1 day" +%Y%m%d)]=1
+  tail[$(date -u -d "${day} -2 days" +%Y%m%d)]=1
+done
+
+patterns=()
+for name in "${names[@]}"; do
+  stamp=${name#scan-"${region}"-}
+  day=${stamp:0:8}
+  if [ -n "${wanted[$day]:-}" ] || { [ -n "${tail[$day]:-}" ] && [ "${last[$day]}" = "$name" ]; }; then
+    patterns+=(--pattern "$name")
   fi
-  patterns+=(--pattern "$name")
-done < <(gh api --paginate "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" \
-  --jq ".[].name | select(startswith(\"scan-${region}-\"))" | sort)
+done
 
 if [ ${#patterns[@]} -gt 0 ]; then
   gh release download "scans-${region}" --dir "$dir" "${patterns[@]}"

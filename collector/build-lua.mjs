@@ -29,6 +29,18 @@
 // each signal. Items without statistics and metrics have no stats entry. The
 // addon looks every field up by name, so it does no statistics of its own.
 //
+// Touchstone_Data.sell has what the addon needs to tell the chance that a new
+// auction sells out in time (lib/sell.mjs): hours, the lengths of an auction;
+// ratios, the queue over the usual sales at which curve has a value; curve,
+// the share that sold, per length; priceEdges and priceShift, the shift of
+// the log-odds by the lowest price over the usual lowest price ("low.median"),
+// per length; and days, the days of outcomes behind the shifts. A house's
+// sell is its shift per length, "0.12,-0.05,0", and the stat fields "sell.2",
+// "sell.8" and "sell.24" are the item's own, empty for a length without an
+// auction of the item. Only an item whose auctions were followed has them,
+// which tells the addon that the chance applies to it. The usual sales are
+// "market.soldPerDay". Without outcomes there is no sell.
+//
 // lastScan is the time of the newest scan in the data, in seconds since the
 // epoch.
 //
@@ -75,6 +87,9 @@ import { readRecipes, recipeItemIds } from './lib/crafting.mjs';
 import { HOURLY_DAYS, HOURLY_FIELD, hourlyDates, loadHourly } from './lib/hourly.mjs';
 import { RETENTION_DAYS, windowDays } from './lib/retention.mjs';
 import { SIGNALS, marketStats, roundMarket } from './lib/market.mjs';
+import {
+  CURVE, PRICE_EDGES, PRICE_SHIFT, RATIO_MIDDLES, SELL_DAYS, SELL_HOURS, loadSell, sellShifts,
+} from './lib/sell.mjs';
 import { median } from './lib/stats.mjs';
 import { loadWindow } from './lib/window.mjs';
 import { MIN_DAYS, SERIES_FIELDS, formatStats, seriesStats } from './lib/window-stats.mjs';
@@ -110,7 +125,7 @@ const DAILY_SERIES = ['median', 'low', 'sold', 'sale'];
 const MARKET_FIELDS = ['soldPerDay', 'salePrice', 'priceChange', 'salesChange', 'stockDays', 'signal'];
 const STAT_FIELDS = ['days', 'quantity',
   ...SERIES_FIELDS.map((f) => `median.${f}`), ...SERIES_FIELDS.map((f) => `low.${f}`),
-  ...MARKET_FIELDS.map((f) => `market.${f}`)];
+  ...MARKET_FIELDS.map((f) => `market.${f}`), ...SELL_HOURS.map((hours) => `sell.${hours}`)];
 
 const dir = join(args.data, 'daily', args.region);
 const dates = windowDays(new Date(), { includeToday: args['include-today'] });
@@ -120,6 +135,11 @@ if (daysFound === 0) {
   console.log(`No daily aggregates in ${dir} between ${dates[0]} and ${dates.at(-1)}. Nothing to build.`);
   process.exit(0);
 }
+
+// How the auctions of the last days did against the chance they were given.
+const sell = loadSell(join(args.data, 'sell', args.region), dates.slice(-SELL_DAYS));
+const luaList = (values) => `{ ${values.join(', ')} }`;
+const shiftText = (shift) => (shift == null ? '' : String(Math.round(shift * 100) / 100));
 
 const hourlyDays = Number(args['hourly-days']);
 if (!(hourlyDays >= 0)) throw new Error(`--hourly-days ${args['hourly-days']}: not a number of days`);
@@ -160,6 +180,16 @@ const lines = [
     `  scanDays = { ${hourly.days.map((day) => luaString(day.date)).join(', ')} },`,
     `  scanTimes = { ${hourly.days.map((day) => `{ ${day.times.join(', ')} }`).join(', ')} },`,
   ] : []),
+  ...(sell.daysFound > 0 ? [
+    '  sell = {',
+    `    days = ${sell.daysFound},`,
+    `    hours = ${luaList(SELL_HOURS)},`,
+    `    ratios = ${luaList(RATIO_MIDDLES.map((v) => Number(v.toPrecision(4))))},`,
+    `    curve = ${luaList(CURVE.map(luaList))},`,
+    `    priceEdges = ${luaList(PRICE_EDGES)},`,
+    `    priceShift = ${luaList(PRICE_SHIFT.map(luaList))},`,
+    '  },',
+  ] : []),
   '  houses = {},',
   '}',
   'local H = Touchstone_Data.houses',
@@ -168,12 +198,15 @@ const lines = [
 let itemCount = 0;
 let statCount = 0;
 let scanHouseCount = 0;
+let sellCount = 0;
 const listedIds = new Set();
 for (const [key, house] of houses) {
   const luaKey = typeof key === 'number' ? key : luaString(key);
   const items = [...house.items].sort((a, b) => a[0] - b[0]);
   const label = house.id == null ? `${house.name} (all)` : `${house.name} #${house.id}`;
-  lines.push(`do local function load() H[${luaKey}] = { name = ${luaString(label)}, items = {`);
+  const shifts = sell.houses.has(key) ? sellShifts(sell.houses.get(key)) : null;
+  const houseSell = shifts ? `sell = ${luaString(shifts.house.map(shiftText).join(','))}, ` : '';
+  lines.push(`do local function load() H[${luaKey}] = { name = ${luaString(label)}, ${houseSell}items = {`);
   for (const [itemId, series] of items) {
     listedIds.add(itemId);
     lines.push(`[${itemId}]="${seriesString(series)}",`);
@@ -189,6 +222,12 @@ for (const [key, house] of houses) {
     const quantity = Math.round(median(series.qty.filter((v) => v != null)));
     const values = [listed, quantity, ...formatStats(seriesStats(series.median)), ...formatStats(seriesStats(series.low)),
       ...marketValues];
+    // The item's own shifts are last, and left out when it has none.
+    const own = shifts?.items.get(itemId);
+    if (own && market.soldPerDay > 0) {
+      values.push(...own.map(shiftText));
+      sellCount++;
+    }
     lines.push(`[${itemId}]="${values.join(',')}",`);
     statCount++;
   }
@@ -253,7 +292,8 @@ writeFileSync(join(dirname(out), `${packName}.toc`), packToc());
 
 const sizeMb = (statSync(out).size / 1e6).toFixed(1);
 const summary = `${houses.size} houses, ${daysFound} days between ${dates[0]} and ${dates.at(-1)}, ` +
-  `${itemCount} items, ${statCount} with stats, ${named.filter((id) => listedIds.has(id)).length} of ${listedIds.size} named, ` +
+  `${itemCount} items, ${statCount} with stats, ` +
+  (sell.daysFound > 0 ? `${sellCount} with a sell chance of their own from ${sell.daysFound} days, ` : '') + `${named.filter((id) => listedIds.has(id)).length} of ${listedIds.size} named, ` +
   (crafting ? `${crafting.recipes.length} recipes, ` : '') + `last scan ${new Date(lastScan * 1000).toISOString().slice(0, 16)}Z, ` +
   (scanCount > 0 ? `${scanCount} scans on ${hourly.days.length} days from ${hourly.days[0].date} for ${scanHouseCount} houses, ` : '') +
   `${sizeMb} MB`;

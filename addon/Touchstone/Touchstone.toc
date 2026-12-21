@@ -10,6 +10,7 @@
 Touchstone.lua
 Chart.lua
 Live.lua
+Sell.lua
 Trades.lua
 Minimap.lua
 VendorPrice.lua

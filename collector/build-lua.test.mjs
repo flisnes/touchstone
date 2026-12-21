@@ -13,6 +13,7 @@ import { craftingJson } from './lib/crafting.mjs';
 import { hourlyFile, hourlyOf } from './lib/hourly.mjs';
 import { SIGNALS } from './lib/market.mjs';
 import { windowDays } from './lib/retention.mjs';
+import { CURVE, RATIO_MIDDLES, SELL_HOURS, SELL_MODEL, sellFile, sellShifts } from './lib/sell.mjs';
 import { stampSeconds } from './lib/snapshots.mjs';
 import { SERIES } from './lib/window.mjs';
 import { quantile } from './lib/window-stats.mjs';
@@ -99,15 +100,21 @@ function parseLua(text) {
     data.scanTimes = [.../^  scanTimes = \{ (.*) \},$/m.exec(text)[1].matchAll(/\{ ([\d, ]*) \}/g)]
       .map((m) => m[1].split(', ').map(Number));
   }
+  if (/^  sell = \{$/m.test(text)) {
+    const numbers = (name) => /^    (\w+) = \{ (.*) \},$/m.exec(text.slice(text.search(new RegExp(`^    ${name} = `, 'm'))))[2]
+      .replace(/[{}]/g, '').split(',').map(Number);
+    data.sell = { days: Number(/^    days = (\d+),$/m.exec(text)[1]), hours: numbers('hours'), ratios: numbers('ratios'),
+      curve: numbers('curve'), priceEdges: numbers('priceEdges'), priceShift: numbers('priceShift') };
+  }
   for (const [, key, label] of text.matchAll(/^    \["([^"]+)"\] = \{ label = "([^"]*)", text = "[^"]*" \},$/gm)) {
     data.signals[key] = label;
   }
   let table = null;
   for (const line of text.split('\n')) {
-    const open = /^do local function load\(\) H\[("?)(.+?)\1\](?: = \{ name = "(.*)", items|\.(\w+)) = \{$/.exec(line);
+    const open = /^do local function load\(\) H\[("?)(.+?)\1\](?: = \{ name = "(.*?)",(?: sell = "([^"]*)",)? items|\.(\w+)) = \{$/.exec(line);
     if (open) {
-      const house = (data.houses[open[2]] ??= { name: open[3] });
-      table = house[open[4] ?? 'items'] = {};
+      const house = (data.houses[open[2]] ??= { name: open[3], sell: open[4] });
+      table = house[open[5] ?? 'items'] = {};
       continue;
     }
     const extra = /^do local function load\(\) Touchstone_Data\.(\w+) = \{$/.exec(line);
@@ -148,6 +155,14 @@ test('Data.lua holds the values the website shows', () => {
     const hourly = join(tmp, 'data', 'hourly', 'eu');
     mkdirSync(hourly, { recursive: true });
     const scanTimes = writeHourly(hourly, dates);
+    // How the new auctions of two days did: [auctions, sold, expected] for
+    // 2, 8 and 24 hours. The second item had none of 24 hours.
+    const sellDir = join(tmp, 'data', 'sell', 'eu');
+    mkdirSync(sellDir, { recursive: true });
+    const outcomes = { 14047: [100, 80, 60, 100, 50, 60, 10, 5, 5], 7909: [3, 3, 1, 3, 3, 1, 0, 0, 0] };
+    for (const date of dates.slice(-2)) {
+      writeFileSync(sellFile(sellDir, date), gzipSync(JSON.stringify({ date, model: SELL_MODEL, houses: { [HORDE]: { bins: [], items: outcomes } } })));
+    }
 
     // As the website's items.json: [id, name, localName, quality, classId, subclass, icon].
     writeFileSync(join(tmp, 'items.json'), JSON.stringify([
@@ -241,6 +256,25 @@ test('Data.lua holds the values the website shows', () => {
     assert.equal(lua.houses['group:Horde Auction House'].scans, undefined);
     assert.equal(lua.houses[111].scans, undefined);
 
+    // The chance to sell: the constants, the shift of the house with
+    // outcomes, and the shifts of the item with enough of them.
+    assert.deepEqual(lua.sell.hours, SELL_HOURS);
+    assert.equal(lua.sell.days, 2);
+    assert.equal(lua.sell.ratios.length, RATIO_MIDDLES.length);
+    assert.deepEqual(lua.sell.curve, CURVE.flat());
+    const twice = (counts) => counts.map((v) => 2 * v);
+    const shifts = sellShifts({ total: twice(outcomes[14047].map((v, i) => v + outcomes[7909][i])),
+      items: new Map(Object.entries(outcomes).map(([id, counts]) => [Number(id), twice(counts)])) });
+    const rounded = (values) => values.map((v) => (v == null ? null : Math.round(v * 100) / 100));
+    assert.deepEqual(lua.houses[HORDE].sell.split(',').map(Number), rounded(shifts.house));
+    assert.equal(lua.houses[111].sell, undefined);
+    const sold = luaStats(lua, HORDE, 14047);
+    assert.deepEqual([sold['sell.2'], sold['sell.8'], sold['sell.24']], rounded(shifts.items.get(14047)));
+    assert.ok(sold['sell.2'] > 0 && sold['sell.8'] < 0 && sold['sell.24'] != null);
+    const few = luaStats(lua, HORDE, 7909);
+    assert.deepEqual([few['sell.2'], few['sell.24']], [rounded(shifts.items.get(7909))[0], null]);
+    assert.equal(luaStats(lua, HORDE, 12811)['sell.2'], undefined);
+
     // The band of the chart: quantiles of the typical lowest listing.
     const stats = luaStats(lua, HORDE, 14047);
     const low = luaSeries(lua, HORDE, 14047, 'low').filter((v) => v != null).sort((a, b) => a - b);
@@ -278,6 +312,7 @@ test('an aggregate without lastScan gives the end of its day', () => {
     assert.equal(lua.names, undefined);
     assert.equal(lua.recipes, undefined);
     assert.equal(lua.scanDays, undefined);
+    assert.equal(lua.sell, undefined);
     assert.equal(lua.lastScan, Date.parse(`${dates.at(-2)}T00:00:00Z`) / 1000);
     assert.deepEqual(luaSeries(lua, HORDE, 14047, 'sale').filter((v) => v != null), [18]);
   } finally {

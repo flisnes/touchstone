@@ -9,8 +9,9 @@ current day.
    Touchstone_Data_<REGION> to the folders of the same names in addon\,
    so edits to the addon and new data take effect with /reload.
 2. Takes what is published on the "data" branch: the daily aggregates of the
-   completed days, and the hourly prices of the last days (the files the
-   nightly release is built from).
+   completed days, the hourly prices of the last days and how the auctions
+   of the last two weeks sold, for the chance to sell (the files the nightly
+   release is built from).
 3. Downloads the scans of today, and of window days not published yet, from
    the private data repository and aggregates them. For a day of the last
    -HourlyDays days that has no hourly prices yet, it downloads that day's
@@ -96,10 +97,11 @@ try {
 
     $dailyDir = Join-Path $root "data\daily\$Region"
     $hourlyDir = Join-Path $root "data\hourly\$Region"
+    $sellDir = Join-Path $root "data\sell\$Region"
     $scanDir = Join-Path $root 'scans'
-    New-Item -ItemType Directory -Force $dailyDir, $hourlyDir, $scanDir | Out-Null
+    New-Item -ItemType Directory -Force $dailyDir, $hourlyDir, $sellDir, $scanDir | Out-Null
 
-    # 2. The files of one kind ("daily" or "hourly") on the "data" branch, as
+    # 2. The files of one kind ("daily", "hourly" or "sell") on the "data" branch, as
     # name -> hash. A local file with another hash (built here from scans
     # while its day was incomplete, or replaced by a backfill) is downloaded
     # again.
@@ -130,6 +132,7 @@ try {
     }
     $published = Get-Published 'daily' $dailyDir
     $publishedHourly = Get-Published 'hourly' $hourlyDir
+    Get-Published 'sell' $sellDir | Out-Null
 
     # 3. The scans: of today and of window days that are not published
     # ($needed, kept on disk so that each run rebuilds those days), and of

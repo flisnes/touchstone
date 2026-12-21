@@ -81,13 +81,13 @@ Method: follow each auction id from scan to scan.
 
 - A commodity auction that stays with a lower quantity has sold the difference.
 - An auction that is gone while it was last seen as `LONG` or `VERY_LONG` (2 hours or more left) was sold or cancelled.
-- An auction that is gone after `SHORT` or `MEDIUM` may have expired or sold: not known.
+- An auction that is gone after `SHORT` or `MEDIUM` may have expired or sold, unless it is known when it was posted: an auction that is new in a scan was posted after the scan before, and the time left of a new auction tells its duration, so it cannot expire before that scan's time plus the duration. This counts the 2-hour auctions that are gone at the next scan and sales in the last two hours of the others (`collector/lib/sales.mjs`; on the EU scans of December 2026 it raised the units counted by about 45%).
 - Only a state of the live auctions (id, item, price, quantity, last `time_left`) has to be carried from one scan to the next, not the scans.
 
 Measured on the EU scans of 2026-11-30 to 2026-12-02 (37 scans, 540 scan pairs over 12 houses):
 
 - Auctions last 2, 8 or 24 hours. Auctions first seen as `MEDIUM` are seen once, as `LONG` 4 times, as `VERY_LONG` 12 or 13 times; 23%, 62% and 15% of the auctions seen. `VERY_LONG` turns `LONG` at 12 hours left, as in retail.
-- A 2-hour auction is seen once at most, so its fate is never known.
+- A 2-hour auction is seen once at most, so by its time left alone its fate is never known.
 - Of the 8-hour commodity auctions, 54% were gone with time left, and 73% of the 24-hour ones. For item auctions 33% and 54%.
 - New auctions go fast: 42% of the commodity units first seen are gone by the next scan, then 13%, 9% and 7% in the scans after. At a constant rate about 23% of what is posted would sell before any scan sees it; the rate falls with age, so the real share is higher.
 - Cancels: 15% of the commodity units gone with time left had a cheaper auction of the same item left untouched, so they were not bought (commodities sell cheapest first). That is a lower bound. Matching a gone auction to a new one of the same item and quantity does not work: 75% match, against 74% of the auctions that stayed.

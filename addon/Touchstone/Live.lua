@@ -20,6 +20,9 @@
 -- A newer reading replaces an older one. A reading is dropped when the price
 -- data has a scan that is newer, and when it is 30 days old.
 --
+-- The whole price list of the last search for an item is kept for the visit
+-- as well (ladder), for the chance to sell in the sell view (Sell.lua).
+--
 -- The house of a reading is the auctioneer's: the house of the auctioneer's
 -- faction, or the Blackwater house at an auctioneer without a faction, of the
 -- ruleset of the house in use.
@@ -35,11 +38,13 @@ local RETRY_AFTER = 3        -- seconds without an answer before the other searc
 local TRACE_LINES = 40
 local TICK = 0.25
 local MAX_RESULTS = 200      -- auctions looked at for the cheapest buyout
+local MAX_LADDER = 2000      -- results read into a price list
 
 local connectedHouse         -- the key of the auctioneer's house while the auction house is open
 local read = {}              -- [itemId] = true: read during this visit
 local empty = {}             -- [itemId] = true: the last search of this visit found no auction
 local own = {}               -- [itemId] = true: the last search for the item was sent here
+local ladders = {}           -- [itemId] = { prices, units, full, time }: the price list read during this visit
 local sending                -- the item whose search is being sent
 local pending                -- { itemId, key, since, sent, other, retried }: the search asked for
 local ticker = CreateFrame("Frame")
@@ -56,6 +61,34 @@ end
 
 local function changed(itemId)
 	if ns.window and ns.window.liveChanged then ns.window.liveChanged(itemId) end
+	if ns.sell and ns.sell.liveChanged then ns.sell.liveChanged(itemId) end
+end
+
+-- Keeps the price list of an item: list has { unit price, units } per result.
+-- prices are the distinct prices, cheapest first, and units[i] the units at
+-- prices[i]. full: the auction house sent every auction of the item.
+local function keepLadder(itemId, list, full)
+	table.sort(list, function(a, b) return a[1] < b[1] end)
+	local prices, units = {}, {}
+	for _, entry in ipairs(list) do
+		local n = #prices
+		if prices[n] == entry[1] then
+			units[n] = units[n] + entry[2]
+		else
+			prices[n + 1], units[n + 1] = entry[1], entry[2]
+		end
+	end
+	ladders[itemId] = { prices = prices, units = units, full = full, time = time() }
+end
+
+-- Whether the auction house says it sent every result: has is the name of
+-- the function that tells. A client without it is taken at its word.
+local function hasFull(has, key, count)
+	local ah = api()
+	if count >= MAX_LADDER then return false end
+	if not ah or not ah[has] then return true end
+	local ok, full = pcall(ah[has], key)
+	return not ok or full ~= false
 end
 
 -- The key of the house whose auctions the auctioneer shows.
@@ -103,12 +136,16 @@ local function readCommodity(itemId, event)
 	local ok, count = pcall(ah.GetNumCommoditySearchResults, itemId)
 	count = ok and tonumber(count) or 0
 	local lowest
-	-- They come cheapest first.
-	for i = 1, math.min(count, 5) do
+	local list = {}
+	for i = 1, math.min(count, MAX_LADDER) do
 		local found, info = pcall(ah.GetCommoditySearchResultInfo, itemId, i)
 		local price = found and type(info) == "table" and tonumber(info.unitPrice)
-		if price and price > 0 and (not lowest or price < lowest) then lowest = price end
+		if price and price > 0 then
+			if not lowest or price < lowest then lowest = price end
+			list[#list + 1] = { price, math.max(tonumber(info.quantity) or 1, 1) }
+		end
 	end
+	keepLadder(itemId, list, hasFull("HasFullCommoditySearchResults", itemId, count))
 	note("%s: item %d, %d results, cheapest %s", event, itemId, count, tostring(lowest))
 	record(itemId, lowest, true)
 end
@@ -120,11 +157,18 @@ local function readItem(itemKey, event)
 	local ok, count = pcall(ah.GetNumItemSearchResults, itemKey)
 	count = ok and tonumber(count) or 0
 	local lowest
+	local list = {}
 	for i = 1, math.min(count, MAX_RESULTS) do
 		local found, info = pcall(ah.GetItemSearchResultInfo, itemKey, i)
 		local price = found and type(info) == "table" and tonumber(info.buyoutAmount)
-		if price and price > 0 and (not lowest or price < lowest) then lowest = price end
+		if price and price > 0 then
+			if not lowest or price < lowest then lowest = price end
+			-- The list has a price for each, as the sell view asks for.
+			local quantity = math.max(tonumber(info.quantity) or 1, 1)
+			list[#list + 1] = { price / quantity, quantity }
+		end
 	end
+	keepLadder(itemId, list, count <= MAX_RESULTS and hasFull("HasFullItemSearchResults", itemKey, count))
 	local complete = own[itemId] == true
 		or ((tonumber(itemKey.itemLevel) or 0) == 0 and (tonumber(itemKey.itemSuffix) or 0) == 0)
 	note("%s: item %d (level %s, suffix %s), %d results, cheapest buyout %s%s", event, itemId, tostring(itemKey.itemLevel),
@@ -285,6 +329,11 @@ ns.live = {
 			ticker:SetScript("OnUpdate", onTick)
 		end
 	end,
+	-- The price list of the last search for the item during this visit:
+	-- { prices, units, full, time }, see keepLadder. Nil if none was read.
+	ladder = function(itemId)
+		return connectedHouse and ladders[itemId] or nil
+	end,
 	-- "reading" while the item's auctions are asked for, "none" if the item
 	-- had no auction with a buyout when last read during this visit.
 	status = function(itemId)
@@ -317,7 +366,7 @@ ns.onLogin[#ns.onLogin + 1] = function(saved)
 				prune()
 			end
 		elseif event == "AUCTION_HOUSE_SHOW" then
-			read, empty, own, pending = {}, {}, {}, nil
+			read, empty, own, pending, ladders = {}, {}, {}, nil, {}
 			connectedHouse = auctioneerHouse()
 			local hasUnit = UnitExists and UnitExists("npc")
 			note("auction house opened: %s, house %s",
@@ -325,7 +374,7 @@ ns.onLogin[#ns.onLogin + 1] = function(saved)
 				tostring(connectedHouse))
 			changed(nil)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
-			read, empty, own, pending = {}, {}, {}, nil
+			read, empty, own, pending, ladders = {}, {}, {}, nil, {}
 			connectedHouse = nil
 			note("auction house closed")
 			changed(nil)

@@ -70,8 +70,10 @@ jobs:
           fi
 
       # Per region: download the scans of days without an aggregate (all days
-      # on a backfill) and the last scan before each such day, which starts
-      # the day's sales estimates, and of days of the last week without hourly
+      # on a backfill) and of the day before each such day, with the last scan
+      # before that day, which tell when
+      # the auctions still running were posted, for the day's sales estimates
+      # and the chance to sell, and of days of the last week without hourly
       # prices or with hourly prices that lack a reading (the first run after
       # one was introduced, or after a failed run), aggregate them, and delete
       # the scans to free disk space

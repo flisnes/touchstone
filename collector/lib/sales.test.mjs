@@ -71,3 +71,69 @@ test('day totals add up and the weighted median follows the units', () => {
   assert.equal(weightedMedian(new Map([[1, 1], [100, 3]])), 100);
   assert.equal(weightedMedian(new Map()), null);
 });
+
+// Follows one house through states: returns the sold units of item 10 per
+// comparison (0 when none), and the outcomes of the auctions that left.
+function follow(states) {
+  const sold = [];
+  const ends = [];
+  for (let i = 1; i < states.length; i++) {
+    const c = compareHouse(states[i - 1], states[i], (id, _, outcome) => ends.push([id, outcome]));
+    sold.push(c.get(10)?.sold ?? 0);
+  }
+  return { sold, ends };
+}
+
+test('a 2-hour auction that is gone at the next scan sold', () => {
+  const { sold, ends } = follow([
+    state(T0, {}),
+    state(T0 + HOUR, { commodities: [[1, 10, 5, 3, 'MEDIUM']] }),
+    state(T0 + 2 * HOUR, {}),
+  ]);
+  // Posted after T0, so it cannot expire before T0 + 2 hours.
+  assert.deepEqual(sold, [0, 3]);
+  assert.deepEqual(ends, [[1, 'sold']]);
+});
+
+test('a 2-hour auction seen in two scans may have expired', () => {
+  const { sold, ends } = follow([
+    state(T0, {}),
+    state(T0 + HOUR, { commodities: [[1, 10, 5, 3, 'MEDIUM']] }),
+    state(T0 + 2 * HOUR, { commodities: [[1, 10, 5, 3, 'SHORT']] }),
+    state(T0 + 3 * HOUR, {}),
+  ]);
+  assert.deepEqual(sold, [0, 0, 0]);
+  assert.deepEqual(ends, [[1, 'expired']]);
+});
+
+test('an 8-hour auction is followed to the end of its eighth hour', () => {
+  const posted = [state(T0, {}), state(T0 + HOUR, { commodities: [[1, 10, 5, 3, 'LONG']] })];
+  // Last seen with 30 minutes to 2 hours left, gone an hour later.
+  const late = (gone) => follow([...posted, state(T0 + 7 * HOUR, { commodities: [[1, 10, 5, 3, 'MEDIUM']] }), state(gone, {})]);
+  assert.deepEqual(late(T0 + 8 * HOUR).ends, [[1, 'sold']]);
+  assert.deepEqual(late(T0 + 9 * HOUR).ends, [[1, 'expired']]);
+});
+
+test('the notes on an auction tell when it was posted and for how long', () => {
+  const before = state(T0, {});
+  const after = state(T0 + HOUR, { commodities: [[1, 10, 5, 3, 'VERY_LONG'], [2, 10, 6, 1, 'LONG']] });
+  compareHouse(before, after);
+  assert.deepEqual(after.fresh, [1, 2]);
+  assert.deepEqual([after.auctions.get(1).after, after.auctions.get(1).duration], [T0, 24 * 3600]);
+  assert.equal(after.auctions.get(2).expires, T0 + 8 * HOUR);
+  const next = state(T0 + 2 * HOUR, { commodities: [[1, 10, 5, 3, 'VERY_LONG'], [2, 10, 6, 1, 'LONG']] });
+  compareHouse(after, next);
+  assert.deepEqual(next.fresh, []);
+  assert.deepEqual([next.auctions.get(1).after, next.auctions.get(1).duration], [T0, 24 * 3600]);
+  assert.equal(next.auctions.get(1).expires, T0 + 24 * HOUR);
+});
+
+test('after a long gap a new auction has a bound but no known duration', () => {
+  const before = state(T0, {});
+  const after = state(T0 + 7 * HOUR, { commodities: [[1, 10, 5, 3, 'VERY_LONG'], [2, 10, 5, 3, 'MEDIUM']] });
+  compareHouse(before, after);
+  assert.equal(after.auctions.get(1).duration, 0);
+  // VERY_LONG is an auction of 24 hours; MEDIUM may be one of 8 that is 7 hours old.
+  assert.equal(after.auctions.get(1).expires, T0 + 24 * HOUR);
+  assert.equal(after.auctions.get(2).expires, T0 + 7.5 * HOUR);
+});
