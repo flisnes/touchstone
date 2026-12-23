@@ -163,9 +163,9 @@ local function readItem(itemKey, event)
 		local price = found and type(info) == "table" and tonumber(info.buyoutAmount)
 		if price and price > 0 then
 			if not lowest or price < lowest then lowest = price end
-			-- The list has a price for each, as the sell view asks for.
-			local quantity = math.max(tonumber(info.quantity) or 1, 1)
-			list[#list + 1] = { price / quantity, quantity }
+			-- The buyout is for one item: quantity counts the auctions that
+			-- are alike, which the auction house sends as one result.
+			list[#list + 1] = { price, math.max(tonumber(info.quantity) or 1, 1) }
 		end
 	end
 	keepLadder(itemId, list, count <= MAX_RESULTS and hasFull("HasFullItemSearchResults", itemKey, count))

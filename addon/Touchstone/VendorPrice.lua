@@ -40,14 +40,12 @@ local function vendorPrice(itemId, link)
 end
 
 -- The colour for a row of the browse results (minPrice), of a commodity's
--- listings (unitPrice) or of an item's listings (buyoutAmount). Nil for a
--- row that is not marked, which includes auctions without a buyout.
+-- listings (unitPrice) or of an item's listings (buyoutAmount, which is for
+-- one item also in a row that stands for several auctions). Nil for a row
+-- that is not marked, which includes auctions without a buyout.
 local function colorFor(data, margin)
 	local itemId = data.itemID or (data.itemKey and data.itemKey.itemID)
-	local price = data.minPrice or data.unitPrice
-	if not price and data.buyoutAmount then
-		price = data.buyoutAmount / math.max(data.quantity or 1, 1)
-	end
+	local price = data.minPrice or data.unitPrice or data.buyoutAmount
 	if type(itemId) ~= "number" or type(price) ~= "number" or price <= 0 then return nil end
 	local vendor = vendorPrice(itemId, data.itemLink)
 	if not vendor or vendor <= 0 then return nil end
