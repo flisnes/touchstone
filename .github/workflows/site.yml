@@ -93,7 +93,12 @@ jobs:
             exit 0
           fi
           echo "No stored catalog of the last three days: fetching it"
-          if node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz; then
+          # An older one still tells which items Wowhead was asked for.
+          if [ -n "$updated" ]; then
+            gh release download site --pattern catalog.json.gz --dir out/previous || true
+          fi
+          if node collector/fetch-catalog.mjs --region "$ADDON_REGION" --data data --out out/catalog.json.gz \
+            --previous out/previous/catalog.json.gz; then
             gh release upload site out/catalog.json.gz --clobber
           elif [ -n "$updated" ]; then
             gh release download site --pattern catalog.json.gz --dir out

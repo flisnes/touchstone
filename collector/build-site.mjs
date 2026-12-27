@@ -13,7 +13,9 @@
 //                                    lib/houses.mjs, in RULESET_HOUSES order), item classes,
 //                                    readings: the times of the scans of the last days, in
 //                                    seconds since the epoch, oldest first
-// <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per item
+// <out>/data/<region>/items.json     [id, name, localName, quality, classId, subclass, icon] per item;
+//                                    an item from Wowhead (lib/wowhead.mjs) has an icon name on
+//                                    extraIconBase instead of a file id, and "wowhead" as an eighth field
 //                                    listed in the region or referred to by a recipe
 // <out>/data/<region>/houses/<key>.json
 //                                    [id, latestMedian, latestLow, latestQty, latestDay, windowMedian, days,
@@ -170,6 +172,7 @@ writeJson(join(args.out, 'data', 'regions.json'), {
   retentionDays: RETENTION_DAYS,
   buckets: BUCKETS,
   iconBase: catalog?.iconBase ?? null,
+  extraIconBase: catalog?.extraIconBase ?? null,
   repository: process.env.GITHUB_REPOSITORY ?? null,
   tooltips: tooltips != null,
   crafting: crafting != null,
@@ -218,7 +221,9 @@ function itemRow(id, localLocale) {
   const item = catalog?.items[id];
   if (!item) return [id, null, null, null, null, null, null];
   const local = localLocale ? item.name[localLocale] ?? null : null;
-  return [id, item.name.en_US ?? null, local, item.quality, item.classId, item.subclass, item.icon];
+  const row = [id, item.name.en_US ?? null, local, item.quality, item.classId, item.subclass, item.icon];
+  if (item.source) row.push(item.source);
+  return row;
 }
 
 // Groups first, then houses by ruleset (RULESET_HOUSES order, unknown last)

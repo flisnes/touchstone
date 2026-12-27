@@ -6,16 +6,23 @@
 // Tooltips are fetched for items listed in any region within the window
 // (--data), the items recipes refer to, and every recipe item, which is
 // needed to tell which recipes a trainer teaches.
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+//
+// Blizzard's API lacks the items of the newest patches. Those among the
+// items above get their name, quality, icon and tooltip from Wowhead
+// (lib/wowhead.mjs); without an answer from there they stay without a name.
+// With --previous, the file an earlier run wrote, Wowhead is asked only for
+// the items that are new since then, and for all of them once a week.
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { createClient, getToken, loadCredentials } from './lib/bnet.mjs';
 import { fetchCatalog, fetchPreviews } from './lib/catalog.mjs';
 import { fetchRecipes, linkRecipeItems, recipeItemIds } from './lib/crafting.mjs';
 import { windowDays } from './lib/retention.mjs';
 import { tooltipLines } from './lib/tooltip.mjs';
 import { listedItemIds } from './lib/window.mjs';
+import { fillFromWowhead } from './lib/wowhead.mjs';
 
 const RECIPE_CLASS = 9;
 
@@ -24,6 +31,7 @@ const { values: args } = parseArgs({
     region: { type: 'string', default: 'eu' },
     data: { type: 'string', default: 'data' },
     out: { type: 'string', default: 'out/catalog.json.gz' },
+    previous: { type: 'string' },
   },
 });
 
@@ -59,6 +67,26 @@ console.log(`Recipe items: ${taught} recipes are taught by an item, ${crafting.r
 const tooltips = {};
 for (const [id, preview] of previews) tooltips[id] = tooltipLines(preview);
 
+const lacking = [...ids].filter((id) => !(id in catalog.items));
+const wowhead = await fillFromWowhead(catalog, tooltips, lacking, {
+  previous: readPrevious(args.previous),
+  today: new Date().toISOString().slice(0, 10),
+});
+console.log(`Wowhead: ${wowhead.lacking} items that Blizzard's API lacks, ${wowhead.asked} asked for${wowhead.full ? ' (all, as every week)' : ''}, `
+  + `${wowhead.answered} answered, ${wowhead.kept} kept from the run before`);
+if (wowhead.failed > 0) console.log(`::warning title=Wowhead::${wowhead.failed} of ${wowhead.asked} items could not be asked for.`);
+
 mkdirSync(dirname(args.out), { recursive: true });
 writeFileSync(args.out, gzipSync(JSON.stringify({ region: args.region, ...catalog, tooltips, crafting })));
 console.log(`Wrote ${args.out}`);
+
+// The file of an earlier run, or null: it only saves requests.
+function readPrevious(path) {
+  if (!path || !existsSync(path)) return null;
+  try {
+    return JSON.parse(gunzipSync(readFileSync(path)));
+  } catch (err) {
+    console.log(`The earlier catalog ${path} cannot be read (${err.message}): asking Wowhead for every item`);
+    return null;
+  }
+}

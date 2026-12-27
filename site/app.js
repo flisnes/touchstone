@@ -82,8 +82,8 @@ async function loadRegion(region) {
   const base = `data/${region}`;
   const [meta, items] = await Promise.all([getJson(`${base}/meta.json`), getJson(`${base}/items.json`)]);
   const map = new Map();
-  for (const [id, name, local, quality, classId, subclass, icon] of items) {
-    map.set(id, { id, name, local, quality, classId, subclass, icon });
+  for (const [id, name, local, quality, classId, subclass, icon, source = null] of items) {
+    map.set(id, { id, name, local, quality, classId, subclass, icon, source });
   }
   return { meta, items: map };
 }
@@ -592,7 +592,9 @@ function itemRef(id, size = 20) {
 
 function icon(item, size) {
   const img = el('img', { width: size, height: size, alt: '', loading: 'lazy' });
-  if (item.icon != null && state.config.iconBase) img.src = `${state.config.iconBase}${item.icon}.jpg`;
+  // A name instead of a file id: an icon of an item that Blizzard's data lacks.
+  const base = typeof item.icon === 'string' ? state.config.extraIconBase : state.config.iconBase;
+  if (item.icon != null && base) img.src = `${base}${item.icon}.jpg`;
   return img;
 }
 
@@ -759,6 +761,10 @@ async function renderDetail(token) {
   // The header shows the name, so the tooltip starts at its second line.
   const body = lines?.slice(1) ?? [];
   if (body.length > 0) parts.push(tooltipBox(body));
+  if (item.source === 'wowhead') {
+    const link = el('a', { href: `https://www.wowhead.com/forever/item=${id}`, rel: 'noopener' }, 'Wowhead');
+    parts.push(el('p', { class: 'note source-note' }, 'Name, icon and tooltip from ', link, ': Blizzard\'s data does not have this item yet.'));
+  }
 
   const listed = series[MEDIAN].some((v) => v != null);
   if (!listed) {

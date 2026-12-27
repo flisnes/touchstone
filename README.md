@@ -7,7 +7,7 @@ Auction house price history for World of Warcraft: Forever, as an in-game addon 
 
 Prices are collected every hour from the Battle.net API and cover the last 29 days. The website shows each hour's prices; the data packs are published once a day. The addon gets its prices from a data pack: one for the EU region and one for US, published daily. KR and TW are on the website only for now.
 
-Data source: Blizzard Entertainment. Touchstone is not affiliated with or endorsed by Blizzard Entertainment. See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
+Data source: Blizzard Entertainment. Touchstone is not affiliated with or endorsed by Blizzard Entertainment. Names, icons and tooltips of items that Blizzard's data does not have yet are from [Wowhead](https://www.wowhead.com/forever). See [PRIVACY.md](PRIVACY.md) for what is collected and how long it is kept.
 
 ## Installing
 

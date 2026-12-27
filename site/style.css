@@ -238,6 +238,7 @@ table { border-collapse: collapse; width: 100%; }
 }
 .detail h3 { font-size: 14px; font-weight: 650; margin: 20px 0 6px; }
 .note { color: var(--text-2); font-size: 13px; margin: 8px 0 0; }
+.detail .source-note { margin: -4px 0 12px; }
 
 .tiles {
   display: grid;
