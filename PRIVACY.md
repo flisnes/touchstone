@@ -14,6 +14,7 @@ Public auction house listings for World of Warcraft: Forever: auction id, item i
 - Per item and auction house, the median price of each scan ("hourly prices") is kept for 7 days on the `data` branch, then deleted. It is not part of the data packs yet.
 - Item names, quality, type, icon ids, tooltip text and profession recipes from the Game Data API are fetched for each daily build and published with the website. The names and qualities of the listed items, and the recipes with the names of the items they refer to, are also in the data packs of that day, for the addon's search and its crafting costs. They are not stored elsewhere.
 - The Game Data API does not have the items of the newest patches. For those, the name, quality, icon name and tooltip text come from Wowhead and are published in the same way. Wowhead is asked when an item first appears and again once a week; in between, its answer is carried over from the build before, for 29 days at most. Only the item id is sent to Wowhead.
+- The Game Data API has most original items only as they are in Classic Era, and Forever changed many of them. Their tooltip text comes from Wowhead as well, which has them as they are in Forever, and is published in the same way. Wowhead is asked when an item first appears and again every one to two weeks; in between, its answer is carried over from the build before, for 29 days at most. An item Wowhead does not answer for keeps the tooltip of Classic Era.
 
 ## Who receives it
 
@@ -29,4 +30,4 @@ The addon reads the data pack of the player's region, a separate addon installed
 
 ## Source
 
-Data source: Blizzard Entertainment. This project is not affiliated with or endorsed by Blizzard Entertainment. Names, icons and tooltips of items that Blizzard's data does not have yet are from Wowhead, with which this project is not affiliated either.
+Data source: Blizzard Entertainment. This project is not affiliated with or endorsed by Blizzard Entertainment. Names, icons and tooltips of items that Blizzard's data does not have yet, and the tooltips of items it only has from Classic Era, are from Wowhead, with which this project is not affiliated either.

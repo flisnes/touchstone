@@ -6,6 +6,8 @@
 //
 // static-forever lacks most original items (Destiny, 647, is missing), so
 // static-classic1x (Classic Era) fills in ids that Forever does not have.
+// Forever changed many of those items, so a tooltip from Classic Era can be
+// wrong: fetch-catalog.mjs replaces those where it can (lib/wowhead.mjs).
 //
 // Search returns at most 1000 results per query and ignores _page beyond
 // that, so it pages by id range: each query starts after the last id seen.
@@ -48,7 +50,9 @@ export async function fetchCatalog(api) {
 
 // Returns a Map of item id to preview_item (the tooltip data of the item
 // endpoint), one request per item and namespace. Ids in no namespace are left out.
-export async function fetchPreviews(api, ids, { concurrency = 16, onProgress = null } = {}) {
+// fallback, a Set, gets the ids answered by another namespace than the first:
+// the items as they are in Classic Era.
+export async function fetchPreviews(api, ids, { concurrency = 16, onProgress = null, fallback = null } = {}) {
   const previews = new Map();
   await mapLimit([...ids], concurrency, async (id, i) => {
     if (onProgress && i > 0 && i % 2000 === 0) onProgress(i);
@@ -56,6 +60,7 @@ export async function fetchPreviews(api, ids, { concurrency = 16, onProgress = n
       const res = await api.get(`/data/wow/item/${id}`, kind, { allow404: true });
       if (res?.body.preview_item) {
         previews.set(id, res.body.preview_item);
+        if (kind !== NAMESPACES[0]) fallback?.add(id);
         return;
       }
     }

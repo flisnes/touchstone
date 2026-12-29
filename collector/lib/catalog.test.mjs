@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { buildCatalog, readItemNames, searchAll } from './catalog.mjs';
+import { buildCatalog, fetchPreviews, readItemNames, searchAll } from './catalog.mjs';
 
 const item = (id, en, extra = {}) => ({
   id,
@@ -61,6 +61,21 @@ test('search pages by id range until a short page', async () => {
   assert.equal(queries.length, 3);
   assert.match(queries[1][0], /id=\[2000,/);
   assert.equal(queries[0][1], 'static-classic1x');
+});
+
+test('tooltips come from the first namespace that has the item, and the ones from a later one are told', async () => {
+  const has = { static: [1, 2], 'static-classic1x': [2, 3] };
+  const api = {
+    async get(path, kind) {
+      const id = Number(path.split('/').at(-1));
+      return has[kind].includes(id) ? { body: { preview_item: { name: `${kind} ${id}` } } } : null;
+    },
+  };
+  const fallback = new Set();
+  const previews = await fetchPreviews(api, [1, 2, 3, 4], { fallback });
+  assert.deepEqual(Object.fromEntries(previews), { 1: { name: 'static 1' }, 2: { name: 'static 2' }, 3: { name: 'static-classic1x 3' } });
+  assert.deepEqual([...fallback], [3]);
+  assert.equal((await fetchPreviews(api, [3])).size, 1);
 });
 
 test('item names are read from the catalog file and from the website\'s item list', () => {

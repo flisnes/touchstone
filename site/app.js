@@ -103,6 +103,14 @@ function itemTooltip(itemId) {
     .then((bucket) => bucket[itemId] ?? null, () => null);
 }
 
+// Whether the tooltip is Wowhead's, in place of the one Blizzard's data has
+// from Classic Era.
+function tooltipFromWowhead(itemId) {
+  if (!state.config.tooltips) return Promise.resolve(false);
+  return getJson(`data/tooltips/${itemId % state.config.buckets}.json`)
+    .then((bucket) => bucket.wowhead?.includes(itemId) ?? false, () => false);
+}
+
 // A recipe is the act of crafting, as listed in the profession window. It
 // creates an item (none for enchantments) and is taught by recipe items
 // (patterns, plans, formulas) or, with none, by a trainer.
@@ -745,7 +753,8 @@ async function renderDetail(token) {
   const region = state.region;
   const house = state.house;
   const id = state.item;
-  const [all, lines, allReadings] = await Promise.all([itemSeries(region, id), itemTooltip(id), itemReadings(region, id)]);
+  const [all, lines, allReadings, wowheadTooltip] = await Promise.all(
+    [itemSeries(region, id), itemTooltip(id), itemReadings(region, id), tooltipFromWowhead(id)]);
   if (token !== routeToken) return;
 
   const item = itemInfo(id);
@@ -764,6 +773,9 @@ async function renderDetail(token) {
   if (item.source === 'wowhead') {
     const link = el('a', { href: `https://www.wowhead.com/forever/item=${id}`, rel: 'noopener' }, 'Wowhead');
     parts.push(el('p', { class: 'note source-note' }, 'Name, icon and tooltip from ', link, ': Blizzard\'s data does not have this item yet.'));
+  } else if (wowheadTooltip && body.length > 0) {
+    const link = el('a', { href: `https://www.wowhead.com/forever/item=${id}`, rel: 'noopener' }, 'Wowhead');
+    parts.push(el('p', { class: 'note source-note' }, 'Tooltip from ', link, ': Blizzard\'s data has this item only as it is in Classic Era.'));
   }
 
   const listed = series[MEDIAN].some((v) => v != null);

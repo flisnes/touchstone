@@ -121,6 +121,12 @@ jobs:
       # the last run tells which of them were asked for already, so that only
       # new ones are asked for, and all of them once a week. Without it, all
       # are asked for.
+      #
+      # The tooltips of the items the API only has from Classic Era come from
+      # Wowhead too, in their Forever form: about 7,000 items. The catalog of
+      # the last run carries them over, so a run asks for the new ones and for
+      # those fetched one to two weeks ago. Without it, all are asked for,
+      # which takes about 7 minutes.
       - name: Get the catalog of the last run
         if: ${{ !cancelled() }}
         continue-on-error: true

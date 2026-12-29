@@ -1,12 +1,15 @@
 // Names, quality, icons and tooltip lines from Wowhead, for the items that
 // Blizzard's item API does not have: those of the newest Forever patches,
-// which the client itself gets from the server on demand.
+// which the client itself gets from the server on demand. And tooltip lines
+// alone for the items the API only has as they are in Classic Era, many of
+// which Forever changed (Staff of Jordan, 873, has other stats).
 //
 // The source is the data behind Wowhead's tooltips, one request per item:
 //   { name, quality: 4, icon: "7949972" | "inv_scroll_03", tooltip: "<table>..." }
 // It is not a documented API, so everything here fails softly: an item that
-// cannot be read stays without a name, as it was. And it is asked sparingly:
-// see fillFromWowhead.
+// cannot be read stays as it was: without a name, or with its tooltip of
+// Classic Era. And it is asked sparingly: see fillFromWowhead and
+// foreverTooltips.
 //
 // The icon is a name on Wowhead's image host (ICON_BASE), kept as a string
 // to tell it from the file ids of Blizzard's icons, which are numbers.
@@ -19,7 +22,7 @@ export const ICON_BASE = 'https://wow.zamimg.com/images/wow/icons/large/';
 export const SOURCE = 'wowhead';
 
 const MAX_ATTEMPTS = 3;
-// Requests that failed before any succeeded, after which the rest is skipped.
+// Requests that failed in a row, after which the rest is skipped.
 const GIVE_UP_AFTER = 10;
 // Days after which every item is asked for again.
 export const REFRESH_DAYS = 7;
@@ -28,20 +31,25 @@ export const MAX_AGE_DAYS = 29;
 
 // Returns { items: Map of id to { name, quality, icon, lines }, failed }: failed
 // has the ids that could not be asked for. Ids Wowhead does not know are in
-// neither.
-export async function fetchWowheadItems(ids, { fetch = globalThis.fetch, concurrency = 4, wait = sleep } = {}) {
+// neither. pause is a time in ms that each of the `concurrency` workers waits
+// after an answer, for a long list.
+export async function fetchWowheadItems(ids, { fetch = globalThis.fetch, concurrency = 4, wait = sleep, pause = 0 } = {}) {
   const items = new Map();
   const failed = [];
+  let streak = 0;   // failures since the last answer
   await mapLimit([...ids], concurrency, async (id) => {
-    if (items.size === 0 && failed.length >= GIVE_UP_AFTER) {
+    if (streak >= GIVE_UP_AFTER) {
       failed.push(id);
       return;
     }
     try {
       const body = await getJson(fetch, `${TOOLTIP_URL}${id}`, wait);
+      streak = 0;
       const item = body && wowheadItem(body);
       if (item) items.set(id, item);
+      if (pause > 0) await wait(pause);
     } catch {
+      streak++;
       failed.push(id);
     }
   });
@@ -97,7 +105,7 @@ export function wowheadLines(html, name, quality) {
 
   const flush = () => {
     if (!line) return;
-    const left = line.left.join('').replace(/\s+/g, ' ').trim();
+    const left = line.left.join('').replace(/\s+/g, ' ').trim().replace(/^(\(\d+\) Set) :/, '$1:');
     const right = line.right.join('').replace(/\s+/g, ' ').trim();
     const text = (left ? line.indent : '') + left;
     if (text && right) lines.push([text, line.style ?? '', right]);
@@ -175,6 +183,13 @@ export function wowheadLines(html, name, quality) {
   }
   flush();
 
+  // The game has the sell price last; a recipe's tooltip has it before the item it makes.
+  const price = lines.findIndex((l) => l[1] === '$');
+  if (price >= 0) lines.push(...lines.splice(price, 1));
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (lines[i].length === 0 && lines[i - 1].length === 0) lines.splice(i, 1);
+  }
+  while (lines.length > 1 && lines.at(-2).length === 0 && lines.at(-1)[1] === '$') lines.splice(-2, 1);
   while (lines.length > 0 && lines.at(-1).length === 0) lines.pop();
   if (lines[0]?.[0] === name) lines.shift();
   while (lines.length > 0 && lines[0].length === 0) lines.shift();
@@ -235,9 +250,74 @@ export async function fillFromWowhead(catalog, tooltips, lacking, { previous = n
   }
   // A day on which nothing answered does not count as the day all were asked.
   const refreshed = full && (items.size > 0 || failed.length === 0) ? today : state?.refreshed ?? null;
-  catalog.wowhead = { refreshed, unknown };
+  catalog.wowhead = { ...catalog.wowhead, refreshed, unknown };
   if (counts.answered + counts.kept > 0) catalog.extraIconBase = ICON_BASE;
   return counts;
+}
+
+// Time each worker waits between the tooltips of foreverTooltips, in ms: a
+// first run asks for about ten thousand.
+const TOOLTIP_PAUSE = 150;
+
+// Replaces the tooltips of `ids` (the items Blizzard's API only has as they
+// are in Classic Era) by Wowhead's, which are those of Forever. An item
+// Wowhead does not answer for keeps the tooltip it has. Asking as little as
+// possible:
+//
+// - An item is asked for when it is first seen. After that its lines are
+//   carried over from `previous`, the catalog file of the run before.
+// - It is asked for again after REFRESH_DAYS to 2 * REFRESH_DAYS - 1 days,
+//   by its id, so that the items of a first run do not all come due on one
+//   day again.
+// - Lines that could not be renewed are carried for MAX_AGE_DAYS at most.
+//
+// The state is catalog.wowhead.tooltips = { id: the day its lines were
+// fetched } and catalog.wowhead.noTooltip = { id: the day Wowhead did not
+// know it }. Returns counts for the log.
+export async function foreverTooltips(catalog, tooltips, ids, { previous = null, today, ask = askForTooltips } = {}) {
+  const fetchedBefore = previous?.wowhead?.tooltips ?? {};
+  const unknownBefore = previous?.wowhead?.noTooltip ?? {};
+  const due = (id, day) => daysBetween(day, today) >= REFRESH_DAYS + (id % REFRESH_DAYS);
+  ids = ids.filter((id) => id in tooltips);
+  const old = new Map();
+  for (const id of ids) {
+    const day = fetchedBefore[id];
+    const lines = previous?.tooltips?.[id];
+    if (day && lines && daysBetween(day, today) <= MAX_AGE_DAYS) old.set(id, { day, lines });
+  }
+  const wanted = ids.filter((id) => {
+    const day = old.get(id)?.day ?? unknownBefore[id];
+    return !day || due(id, day);
+  });
+  const { items, failed } = wanted.length > 0 ? await ask(wanted) : { items: new Map(), failed: [] };
+  const asked = new Set(wanted);
+  const failedIds = new Set(failed);
+
+  const counts = { classic: ids.length, asked: wanted.length, answered: 0, kept: 0, failed: failed.length };
+  const fetched = {};
+  const noTooltip = {};
+  for (const id of ids) {
+    const fresh = items.get(id);
+    const before = old.get(id);
+    if (fresh) {
+      tooltips[id] = fresh.lines;
+      fetched[id] = today;
+      counts.answered++;
+    } else if (before && (!asked.has(id) || failedIds.has(id))) {
+      tooltips[id] = before.lines;
+      fetched[id] = before.day;
+      counts.kept++;
+    } else if (!failedIds.has(id)) {
+      // Wowhead does not know it: today's answer, or one not due yet.
+      noTooltip[id] = asked.has(id) ? today : unknownBefore[id];
+    }
+  }
+  catalog.wowhead = { ...catalog.wowhead, tooltips: fetched, noTooltip };
+  return counts;
+}
+
+function askForTooltips(ids) {
+  return fetchWowheadItems(ids, { pause: TOOLTIP_PAUSE });
 }
 
 function daysBetween(from, to) {

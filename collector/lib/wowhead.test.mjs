@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchWowheadItems, fillFromWowhead, ICON_BASE, TOOLTIP_URL, wowheadItem, wowheadLines } from './wowhead.mjs';
+import { fetchWowheadItems, fillFromWowhead, foreverTooltips, ICON_BASE, TOOLTIP_URL, wowheadItem, wowheadLines } from './wowhead.mjs';
 
 const MOUNT = '<table><tr><td><!--nstart--><b class="q4">Mossmane Groverunner</b><!--nend--><!--ndstart--><!--ndend-->'
   + '<span class="q whtt-extra whtt-ilvl"><br>Item Level <!--ilvl-->60</span><!--bo--><br>Binds when picked up<!--ue-->'
@@ -51,12 +51,12 @@ test('armour has its slot and type on one line, its set indented and its sell pr
     ['  Grovekeeper Antlers', 'd'],
     ['  Grovekeeper Kilt', 'd'],
     [],
-    ['(2) Set : Increases your attack speed by 1%.', 'd'],
+    ['(2) Set: Increases your attack speed by 1%.', 'd'],
     [32143, '$'],
   ]);
 });
 
-test('a recipe keeps its own sell price and not that of what it makes', () => {
+test('a recipe keeps its own sell price and not that of what it makes, at the end', () => {
   const html = '<table><tr><td><b class="q2">Schematic: Boots</b></td></tr></table><table><tr><td>Requires Engineering (130)'
     + '<div class="whtt-sellprice">Sell Price: <span class="moneysilver">3</span></div><br />'
     + '<span class="q2"><a href="/forever/item=7189/x">Boots</a></span><br>Binds when equipped'
@@ -64,10 +64,10 @@ test('a recipe keeps its own sell price and not that of what it makes', () => {
   assert.deepEqual(wowheadLines(html, 'Schematic: Boots', 'UNCOMMON'), [
     ['Schematic: Boots', 'q:UNCOMMON'],
     ['Requires Engineering (130)'],
-    [300, '$'],
     [],
     ['Boots', 'g'],
     ['Binds when equipped'],
+    [300, '$'],
   ]);
 });
 
@@ -111,6 +111,21 @@ test('when nothing answers, the rest is not asked for', async () => {
   assert.equal(items.size, 0);
   assert.equal(failed.length, 50);
   assert.equal(calls.length, 10);
+});
+
+test('when Wowhead stops answering midway, the rest is not asked for', async () => {
+  const calls = [];
+  const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+  // The first five answer (two of them with "not known"), then every request is refused.
+  const answers = Object.fromEntries(ids.map((id) => [id, id <= 3 ? { name: `Item ${id}`, quality: 1, icon: 'a' } : id <= 5 ? 404 : 429]));
+  const waits = [];
+  const { items, failed } = await fetchWowheadItems(ids, { fetch: fakeFetch(answers, calls), concurrency: 1, pause: 150, wait: async (ms) => waits.push(ms) });
+  assert.deepEqual([...items.keys()], [1, 2, 3]);
+  assert.equal(failed.length, 55);
+  // Ten refused items, each tried three times, after the five that answered.
+  assert.equal(calls.length, 5 + 10 * 3);
+  // A pause after each answer, also after "not known".
+  assert.equal(waits.filter((ms) => ms === 150).length, 5);
 });
 
 const answer = (name) => ({ name, quality: 'RARE', icon: 'inv_x', lines: [[name, 'q:RARE']] });
@@ -203,4 +218,87 @@ test('nothing is asked for when nothing is lacking or new', async () => {
   assert.deepEqual(asked, []);
   assert.equal(counts.asked, 0);
   assert.equal('extraIconBase' in catalog, false);
+});
+
+// Tooltips of items that Blizzard's data has from Classic Era.
+const classicTooltips = (...ids) => Object.fromEntries(ids.map((id) => [id, [[`Classic ${id}`]]]));
+
+test('Forever tooltips replace those of Classic Era, and only those', async () => {
+  const catalog = emptyCatalog({ 873: { name: { en_US: 'Staff of Jordan' }, quality: 'EPIC', icon: 5 } });
+  const tooltips = { ...classicTooltips(873, 874, 875), 9000: [['Forever item']] };
+  const { ask, asked } = asker({ 873: 'Staff of Jordan', 875: 'Other', 9000: 'Not asked for', 9001: 'No tooltip here' });
+  const counts = await foreverTooltips(catalog, tooltips, [873, 874, 875, 9001], { today: '2026-12-30', ask });
+  assert.deepEqual(asked, [873, 874, 875]);
+  assert.deepEqual(counts, { classic: 3, asked: 3, answered: 2, kept: 0, failed: 0 });
+  assert.deepEqual(tooltips, { 873: [['Staff of Jordan', 'q:RARE']], 874: [['Classic 874']], 875: [['Other', 'q:RARE']], 9000: [['Forever item']] });
+  // The item itself stays Blizzard's.
+  assert.deepEqual(catalog.items[873], { name: { en_US: 'Staff of Jordan' }, quality: 'EPIC', icon: 5 });
+  assert.deepEqual(catalog.wowhead, { tooltips: { 873: '2026-12-30', 875: '2026-12-30' }, noTooltip: { 874: '2026-12-30' } });
+});
+
+test('a Forever tooltip is carried over and asked for again after one to two weeks, by id', async () => {
+  // 873 % 7 is 5 and 875 % 7 is 0: due after 12 and after 7 days.
+  const previous = { tooltips: { 873: [['Old 873']], 875: [['Old 875']] },
+    wowhead: { refreshed: '2026-12-27', unknown: [5], tooltips: { 873: '2026-12-30', 875: '2026-12-30' }, noTooltip: { 874: '2026-12-30' } } };
+  const run = async (today, known = { 873: 'New 873', 874: 'New 874', 875: 'New 875', 876: 'New 876' }) => {
+    const catalog = emptyCatalog();
+    const tooltips = classicTooltips(873, 874, 875, 876);
+    const { ask, asked } = asker(known);
+    const counts = await foreverTooltips(catalog, tooltips, [873, 874, 875, 876], { previous, today, ask });
+    return { catalog, tooltips, asked, counts };
+  };
+
+  // The day after: only the item that is new.
+  let r = await run('2026-12-31');
+  assert.deepEqual(r.asked, [876]);
+  assert.deepEqual(r.counts, { classic: 4, asked: 1, answered: 1, kept: 2, failed: 0 });
+  assert.deepEqual(r.tooltips, { 873: [['Old 873']], 874: [['Classic 874']], 875: [['Old 875']], 876: [['New 876', 'q:RARE']] });
+  assert.deepEqual(r.catalog.wowhead, { tooltips: { 873: '2026-12-30', 875: '2026-12-30', 876: '2026-12-31' }, noTooltip: { 874: '2026-12-30' } });
+
+  // A week later 875 is due, and 874 (874 % 7 is 6) not yet.
+  r = await run('2027-01-06', { 875: 'New 875', 876: 'New 876' });
+  assert.deepEqual(r.asked, [875, 876]);
+  assert.deepEqual(r.tooltips[875], [['New 875', 'q:RARE']]);
+  assert.deepEqual(r.tooltips[873], [['Old 873']]);
+  assert.equal(r.catalog.wowhead.tooltips[875], '2027-01-06');
+
+  // After 13 days all are: 874 has an answer now, and 873 has none any more.
+  r = await run('2027-01-12', { 874: 'New 874', 875: 'New 875', 876: 'New 876' });
+  assert.deepEqual(r.asked, [873, 874, 875, 876]);
+  assert.deepEqual(r.tooltips[873], [['Classic 873']]);
+  assert.deepEqual(r.tooltips[874], [['New 874', 'q:RARE']]);
+  assert.deepEqual(r.catalog.wowhead.noTooltip, { 873: '2027-01-12' });
+});
+
+test('when Wowhead cannot be reached, a Forever tooltip is kept for a month', async () => {
+  const previous = { tooltips: { 875: [['Old 875']] }, wowhead: { tooltips: { 875: '2026-12-30' }, noTooltip: {} } };
+  const run = async (today) => {
+    const catalog = emptyCatalog();
+    const tooltips = classicTooltips(875, 876);
+    const { ask } = asker({ 875: 'New 875' }, { down: [875, 876] });
+    const counts = await foreverTooltips(catalog, tooltips, [875, 876], { previous, today, ask });
+    return { catalog, tooltips, counts };
+  };
+  let r = await run('2027-01-20');
+  assert.deepEqual(r.counts, { classic: 2, asked: 2, answered: 0, kept: 1, failed: 2 });
+  assert.deepEqual(r.tooltips, { 875: [['Old 875']], 876: [['Classic 876']] });
+  // Still marked with the day it was fetched, so it is asked for again the next day.
+  assert.deepEqual(r.catalog.wowhead, { tooltips: { 875: '2026-12-30' }, noTooltip: {} });
+
+  r = await run('2027-01-29');
+  assert.deepEqual(r.tooltips, { 875: [['Classic 875']], 876: [['Classic 876']] });
+  assert.deepEqual(r.catalog.wowhead, { tooltips: {}, noTooltip: {} });
+});
+
+test('the two kinds of Wowhead answers keep their state apart', async () => {
+  const previous = { items: { 2: entry('New', '2026-12-30') }, tooltips: { 2: [['New', 'q:RARE']], 875: [['Old 875']] },
+    wowhead: { refreshed: '2026-12-30', unknown: [3], tooltips: { 875: '2026-12-30' }, noTooltip: { 874: '2026-12-30' } } };
+  const catalog = emptyCatalog();
+  const tooltips = classicTooltips(874, 875);
+  const { ask, asked } = asker({});
+  await fillFromWowhead(catalog, tooltips, [2, 3], { previous, today: '2026-12-31', ask });
+  await foreverTooltips(catalog, tooltips, [874, 875], { previous, today: '2026-12-31', ask });
+  assert.deepEqual(asked, []);
+  assert.deepEqual(catalog.wowhead, { refreshed: '2026-12-30', unknown: [3], tooltips: { 875: '2026-12-30' }, noTooltip: { 874: '2026-12-30' } });
+  assert.deepEqual(tooltips, { 2: [['New', 'q:RARE']], 874: [['Classic 874']], 875: [['Old 875']] });
 });

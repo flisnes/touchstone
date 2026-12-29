@@ -5,7 +5,8 @@
 //                                    count, repository (owner/name) for links,
 //                                    whether tooltips and crafting.json exist
 // <out>/data/tooltips/<n>.json       { itemId: lines } for item ids with id % BUCKETS == n,
-//                                    lines as in lib/tooltip.mjs
+//                                    lines as in lib/tooltip.mjs; wowhead: the ids among them
+//                                    whose lines are Wowhead's in place of Classic Era's
 // <out>/data/crafting.json           the professions and their recipes (craftingJson in
 //                                    lib/crafting.mjs)
 // <out>/data/<region>/meta.json      window days, scans per day and whether each day has sales
@@ -87,6 +88,10 @@ if (tooltips) {
   mkdirSync(join(args.out, 'data', 'tooltips'), { recursive: true });
   const buckets = Array.from({ length: BUCKETS }, () => ({}));
   for (const [id, lines] of Object.entries(tooltips)) buckets[Number(id) % BUCKETS][id] = lines;
+  // The tooltips that replace one of Classic Era (lib/wowhead.mjs), for the note under them.
+  for (const id of Object.keys(catalog.wowhead?.tooltips ?? {})) {
+    if (id in tooltips) (buckets[Number(id) % BUCKETS].wowhead ??= []).push(Number(id));
+  }
   buckets.forEach((bucket, n) => writeJson(join(args.out, 'data', 'tooltips', `${n}.json`), bucket));
 }
 if (crafting) {

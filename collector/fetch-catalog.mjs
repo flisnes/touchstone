@@ -12,6 +12,10 @@
 // (lib/wowhead.mjs); without an answer from there they stay without a name.
 // With --previous, the file an earlier run wrote, Wowhead is asked only for
 // the items that are new since then, and for all of them once a week.
+//
+// Most original items are in the API only as they are in Classic Era. Their
+// tooltips are replaced by Wowhead's, which are those of Forever; with
+// --previous an item is asked for once and again every week or two.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -22,7 +26,7 @@ import { fetchRecipes, linkRecipeItems, recipeItemIds } from './lib/crafting.mjs
 import { windowDays } from './lib/retention.mjs';
 import { tooltipLines } from './lib/tooltip.mjs';
 import { listedItemIds } from './lib/window.mjs';
-import { fillFromWowhead } from './lib/wowhead.mjs';
+import { fillFromWowhead, foreverTooltips } from './lib/wowhead.mjs';
 
 const RECIPE_CLASS = 9;
 
@@ -55,7 +59,9 @@ for (const [id, item] of Object.entries(catalog.items)) {
   if (item.classId === RECIPE_CLASS) ids.add(Number(id));
 }
 const started = Date.now();
+const classic = new Set();
 const previews = await fetchPreviews(api, ids, {
+  fallback: classic,
   onProgress: (n) => console.log(`  ${n} of ${ids.size} after ${Math.round((Date.now() - started) / 1000)} s`),
 });
 console.log(`Tooltips: ${previews.size} of ${ids.size} items in ${Math.round((Date.now() - started) / 1000)} s`);
@@ -67,14 +73,18 @@ console.log(`Recipe items: ${taught} recipes are taught by an item, ${crafting.r
 const tooltips = {};
 for (const [id, preview] of previews) tooltips[id] = tooltipLines(preview);
 
+const previous = readPrevious(args.previous);
+const today = new Date().toISOString().slice(0, 10);
 const lacking = [...ids].filter((id) => !(id in catalog.items));
-const wowhead = await fillFromWowhead(catalog, tooltips, lacking, {
-  previous: readPrevious(args.previous),
-  today: new Date().toISOString().slice(0, 10),
-});
+const wowhead = await fillFromWowhead(catalog, tooltips, lacking, { previous, today });
 console.log(`Wowhead: ${wowhead.lacking} items that Blizzard's API lacks, ${wowhead.asked} asked for${wowhead.full ? ' (all, as every week)' : ''}, `
   + `${wowhead.answered} answered, ${wowhead.kept} kept from the run before`);
 if (wowhead.failed > 0) console.log(`::warning title=Wowhead::${wowhead.failed} of ${wowhead.asked} items could not be asked for.`);
+
+const forever = await foreverTooltips(catalog, tooltips, [...classic], { previous, today });
+console.log(`Forever tooltips: ${forever.classic} items that Blizzard's API has from Classic Era, ${forever.asked} asked for at Wowhead, `
+  + `${forever.answered} answered, ${forever.kept} kept from the run before`);
+if (forever.failed > 0) console.log(`::warning title=Wowhead::${forever.failed} of ${forever.asked} tooltips could not be asked for.`);
 
 mkdirSync(dirname(args.out), { recursive: true });
 writeFileSync(args.out, gzipSync(JSON.stringify({ region: args.region, ...catalog, tooltips, crafting })));
